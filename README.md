@@ -17,7 +17,7 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 - **Data may not carry over.** Settings or saved data may not move across from one beta version to the next.
 - **No data is sent to me.** Your tabs and sessions stay on your device, and sync writes only to the folder you choose. The only connection Arbora makes is the optional release check, which reads this repository on GitHub.
 - **Provided as is.** Use Arbora at your own risk.
-- **Found a bug or have an idea?** Please [open an issue](https://github.com/1nh0/Vivaldi-extension-dev/issues) on this repository.
+- **Found a bug or have an idea?** Please [open an issue](https://github.com/1nh0/arbora/issues) on this repository.
 - **Want to contribute?** Open an issue to tell me how you'd like to help.
 - **Why not publish in Chrome Web Store?** I'd need a dev account, for that I'd need to provide copy of my documents to Goggle. I don't trust google to hold a copy of my documents. (https://keepandroidopen.org)
 
@@ -68,7 +68,7 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 
 ## Download
 
-Arbora packages are published as assets on the [Releases page](https://github.com/1nh0/Vivaldi-extension-dev/releases). The newest release is marked **Latest**.
+Arbora packages are published as assets on the [Releases page](https://github.com/1nh0/arbora/releases). The newest release is marked **Latest**.
 
 | Platform | File | Extension ID |
 | --- | --- | --- |

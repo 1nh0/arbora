@@ -15,7 +15,7 @@ Arbora is in **public beta**. Before you start, consider using a Vivaldi profile
 
 ### 1. Install
 
-1. Go to the [Releases page](https://github.com/1nh0/Vivaldi-extension-dev/releases) and download the newest `arbora-windows-<version>.crx`.
+1. Go to the [Releases page](https://github.com/1nh0/arbora/releases) and download the newest `arbora-windows-<version>.crx`.
 2. In Vivaldi, open `vivaldi://extensions` and turn on **Developer mode** (top right). Do this first: Vivaldi accepts the CRX only after Developer mode is on.
 3. Drag the CRX file onto the extensions page and confirm the install.
 4. Optional: to use Arbora in private windows, turn on **Allow in Private** for Arbora on the same page.
@@ -59,7 +59,7 @@ In **Settings → Sessions**, click **Download settings backup**. Keep the file 
 
 ### 1. Install
 
-1. Go to the [Releases page](https://github.com/1nh0/Vivaldi-extension-dev/releases) on your phone and download the newest `arbora-android-<version>.crx`.
+1. Go to the [Releases page](https://github.com/1nh0/arbora/releases) on your phone and download the newest `arbora-android-<version>.crx`.
 2. Make sure **Desktop site** is on in Vivaldi's menu. Vivaldi for Android needs it to install extensions.
 3. Open Vivaldi's extensions page: tap the **Extensions** button on the address bar, then **Manage Extensions**.
 4. Turn on **Developer mode** (top right).
