@@ -21,7 +21,7 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 - **Want to contribute?** Open an issue to tell me how you'd like to help.
 - **Why not publish in Chrome Web Store?** I'd need a dev account, for that I'd need to provide copy of my documents to Goggle. I don't trust google to hold a copy of my documents. (https://keepandroidopen.org)
 
-- ** If you like it, share it, if you don't, please tell me why **
+- **If you like it, share it, if you don't, please tell me why**
 
 ## Features
 
