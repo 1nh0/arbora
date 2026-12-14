@@ -108,12 +108,21 @@ export function connectTreePanels(normalTrees, privateTrees, sync) {
     if (type === 'open-synced-part') return openSyncedPart(action, browserWindowId, reciprocity);
     if (type === 'replace-synced') return replaceWithSynced(action, reciprocity);
     if (type === 'open-synced-tabs') return reciprocity.run({ ...action, targetNativeWindowId: browserWindowId });
+    const runTabCommand = async (command) => {
+      const result = await reciprocity.run(command);
+      if (result?.confirmDuplicate !== undefined) send(port, { confirmDuplicate: result.confirmDuplicate, command });
+      if (result?.confirmDelete !== undefined) send(port, { confirmDelete: result.confirmDelete, command });
+      if (result?.confirmClose) send(port, { confirmClose: result.confirmClose, command });
+      if (result?.confirmTabs) send(port, { confirmTabs: result.confirmTabs, command });
+      if (result?.rename) send(port, { rename: result.rename });
+      if (result?.error) throw new Error(result.error);
+    };
     if (type === 'activate-tab') {
       // v0.2 timing: the click reached the worker; it now waits its turn in the queue.
       timing.mark('worker: click received', { queue: reciprocity.queueLength?.() });
-      return reciprocity.run({ type: 'activate', tabId: id, receivedAt: performance.now(),probe:action.run && {id:action.run,clickedAt:action.clickedAt} });
+      return runTabCommand({ type: 'activate', tabId: id, receivedAt: performance.now(),probe:action.run && {id:action.run,clickedAt:action.clickedAt} });
     }
-    if (type === 'close-tab') return reciprocity.run({ type: 'close', tabId: id });
+    if (type === 'close-tab') return runTabCommand({ type: 'close', tabId: id });
     if (type === 'show-in-tree') {
       await reciprocity.run({ type, tabId: id });
       send(port, { showInTree: id });
@@ -124,19 +133,7 @@ export function connectTreePanels(normalTrees, privateTrees, sync) {
       return reciprocity.run({ type: 'move-items', ids, target, position });
     }
     // A tab command (open, duplicate, reload, hibernate, move, ...) in reciprocity's own vocabulary.
-    if (type === 'tab-command') {
-      const result = await reciprocity.run(action.command);
-      if (result?.confirmDuplicate !== undefined) {
-        send(port, { confirmDuplicate: result.confirmDuplicate, command: action.command });
-      }
-      if (result?.confirmDelete !== undefined) {
-        send(port, { confirmDelete: result.confirmDelete, command: action.command });
-      }
-      if (result?.confirmClose) send(port, { confirmClose: result.confirmClose, command: action.command });
-      if (result?.rename) send(port, { rename: result.rename });
-      if (result?.error) throw new Error(result.error);
-      return;
-    }
+    if (type === 'tab-command') return runTabCommand(action.command);
 
     // ED12: while an Edit view is open, only that panel can open a session (its own Open asks first, ED5).
     if (type === 'open-session' && editLock && editLock.port !== port) {

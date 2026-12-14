@@ -1,3 +1,5 @@
+import { needsConfirmation, readPreferences } from '../shared/settings-preferences.js';
+
 export function setupMessages(bar) {
   const status = bar.querySelector('[role="status"]');
   let timeout;
@@ -393,7 +395,15 @@ export function confirmAction({ title, text, action, destructive = false }) {
 
 // Rev.10: the Restore… question for a synced item. Resolves to 'add', 'replace' or 'window', or null when cancelled.
 // `autoSave` tells the Replace note whether what's open will be saved first (rule I4).
-export function restoreChoice({ title, words, autoSave }) {
+export async function confirmTabAction(action, count, { force = false } = {}) {
+  if (!force && !needsConfirmation(action.toLowerCase(), count, await readPreferences())) return true;
+  return confirmAction({
+    title: `${action} ${count} ${count === 1 ? 'tab' : 'tabs'}?`,
+    action: `${action} ${count} ${count === 1 ? 'Tab' : 'Tabs'}`,
+  });
+}
+
+export function restoreChoice({ title, words, autoSave, tabCount }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'confirmation restore-choice';
   dialog.setAttribute('aria-label', title);
@@ -413,7 +423,9 @@ export function restoreChoice({ title, words, autoSave }) {
     note.textContent = words[mode] + (mode === 'replace'
       ? (autoSave ? " What's open now will be saved and can be restored from the Auto Saved files."
         : " What's open now won't be saved, because Auto Save Sessions is off.") : '');
-    confirm.textContent = mode === 'replace' ? 'Replace' : 'Restore';
+    const action = mode === 'replace' ? 'Replace' : 'Restore';
+    if (tabCount) note.append(` This restores ${tabCount} ${tabCount === 1 ? 'tab' : 'tabs'}.`);
+    confirm.textContent = tabCount ? `${action} ${tabCount} ${tabCount === 1 ? 'Tab' : 'Tabs'}` : action;
     confirm.className = mode === 'replace' && !autoSave ? 'action destructive' : 'action';
   };
   const confirm = document.createElement('button');

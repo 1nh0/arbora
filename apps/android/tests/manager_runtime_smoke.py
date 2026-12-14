@@ -52,7 +52,7 @@ with sync_playwright() as p:
   assert matches;page=matches[0];ready(page);assert protected(page)==before
   until(page,lambda:len(tree(page)['session']['activeTabs'])==2,'both synthetic tabs in the Inbox');page.locator('#managerReload').click()
   expect(page.locator(INBOX)).to_have_count(2)
-  name_dialog(page,'Synthetic work','#managerNewFolder');expect(page.locator('.manager-folder-name')).to_have_text(['Dynamic','Synthetic work'])
+  page.locator('#managerNewFolder').click();name_dialog(page,'Synthetic work','#contextMenu button:last-child');expect(page.locator('.manager-folder-name')).to_have_text(['Dynamic','Synthetic work'])
   page.locator('#managerSelect').click();page.locator(INBOX).nth(0).click();page.locator(INBOX).nth(1).click()
   page.locator('#managerTargetFolder').select_option(folder_id(page,'Synthetic work'));page.locator('#managerMoveSelected').click()
   expect(page.locator(INBOX)).to_have_count(0)
@@ -83,9 +83,9 @@ with sync_playwright() as p:
   popup.get_by_label('Collapse Synthetic work',exact=True).click();expect(popup.locator('.manager-folder-name').filter(has_text='Renamed child')).not_to_be_visible();popup.get_by_label('Expand Synthetic work',exact=True).click()
   popup.screenshot(path=str(OUT/'quick-manager.png'));page.evaluate("ArboraDashboardShow('tree')");page.screenshot(path=str(OUT/'full-dashboard.png'))
   record('same Tree create/nest/rename/search/collapse across surfaces',folders=3)
-  snapshot=tree(page)['session'];popup.locator('#managerNewFolder').click();popup.locator('#managerDialogName').fill('Not committed');popup.close();assert tree(page)['session']==snapshot
+  snapshot=tree(page)['session'];popup.locator('#managerNewFolder').click();popup.get_by_role('menuitem',name='New Tree',exact=True).click();popup.locator('#managerDialogName').fill('Not committed');popup.close();assert tree(page)['session']==snapshot
   popup=popup_open();record('popup dismissal never confirms unfinished name form',sessionUnchanged=True)
-  name_dialog(popup,'Temporary','#managerNewFolder');expect(popup.locator('.manager-folder-name')).to_have_count(4)
+  popup.locator('#managerNewFolder').click();name_dialog(popup,'Temporary','#contextMenu button:last-child');expect(popup.locator('.manager-folder-name')).to_have_count(4)
   menu(popup,'Temporary','Delete empty Tree');popup.locator('#managerDialogCancel').click();assert len(tree(page)['session']['folders'])==4
   menu(popup,'Temporary','Delete empty Tree');popup.locator('#managerDialogConfirm').click();expect(popup.locator('.manager-folder-name')).to_have_count(3)
   popup.locator('#managerSelect').click();popup.locator('.manager-tab-button').first.click();popup.locator('#managerUnassignSelected').click()
@@ -98,6 +98,7 @@ with sync_playwright() as p:
   snapshot=tree(page)['session'];popup.locator('.manager-tab-row[data-link=linked] .manager-tab-button').first.click();page.wait_for_timeout(200);assert synthetic_active(page);assert tree(page)['session']==snapshot
   if not popup.is_closed():popup.close()
   record('explicit Quick row activation',sessionUnchanged=True)
+  page.evaluate("chrome.storage.local.set({arboraAndroidTabConfirmation:{enabled:true,threshold:1}})")
   # A real individual tab close moves the entry to Closed Tabs; reopen directly in background.
   other.close();until(page,lambda:len(tree(page)['session']['closedTabs'])==1,'tabs.onRemoved closure')
   closed_id=tree(page)['session']['closedTabs'][0]['id']

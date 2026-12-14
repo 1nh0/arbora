@@ -6,7 +6,7 @@
 <script src="release-notices.js" defer></script>
 </head><body>
 <header class="topbar"><div class="brand"><img src="icons/icon32.png" width="25" height="25" alt=""><div><strong>Arbora</strong><small id="managerVersion">Tab and session manager for Android</small></div></div>
- <div class="toolbar"><button id="managerNewFolder" type="button" title="New Tree" aria-label="New Tree">＋</button><button id="managerReload" type="button" title="Refresh" aria-label="Refresh">⟳</button><button id="managerOpenTab" type="button" title="Open in new tab" aria-label="Open in new tab">↗</button><button type="button" data-view="sync" id="syncOpen" title="Synced tabs" aria-label="Synced tabs">☁</button><button type="button" data-view="settings" title="Settings" aria-label="Settings">⚙</button><button id="managerTools" type="button" title="Tools" aria-label="Tools">⋯</button></div></header>
+ <div class="toolbar"><button id="managerNewFolder" type="button" title="Create" aria-label="Create" aria-haspopup="menu" aria-expanded="false">＋</button><button id="managerReload" type="button" title="Refresh" aria-label="Refresh">⟳</button><button id="managerOpenTab" type="button" title="Open in new tab" aria-label="Open in new tab">↗</button><button type="button" data-view="sync" id="syncOpen" title="Synced tabs" aria-label="Synced tabs">☁</button><button type="button" data-view="settings" title="Settings" aria-label="Settings">⚙</button><button id="managerTools" type="button" title="Tools" aria-label="Tools">⋯</button></div></header>
 <section id="logicalManager" class="view" aria-label="Logical Tab Tree folders">
  <div class="searchbar"><span aria-hidden="true">⌕</span><input id="managerSearch" type="search" placeholder="Search tabs and Trees" spellcheck="false" autocomplete="off" aria-label="Search tabs and Trees"><button id="managerClearSearch" type="button" title="Clear search">×</button></div>
  <div class="statusline"><span id="managerCounts">Loading…</span><span id="scanStatus">Preparing</span></div>
@@ -85,6 +85,10 @@
    <select id="newTabOpens" aria-describedby="newTabOpensNote"><option value="background">Background (default)</option><option value="active">Active</option></select>
   </label>
   <p id="newTabOpensNote">Active switches you away from Arbora to the new page. Background keeps you in Arbora.</p>
+  <label><input id="confirmTabActions" type="checkbox" checked> Confirm tab actions</label>
+  <label for="tabConfirmationThreshold">Confirm at this many tabs or more
+   <input id="tabConfirmationThreshold" type="number" min="1" max="9007199254740991" step="1" value="8" required>
+  </label>
   <label class="font-size-field">Closed tabs to display
    <select id="closedTabsShown" aria-describedby="closedTabsShownWarning">
     <option value="100">100</option><option value="200" selected>200 (default)</option><option value="300">300</option><option value="400">400</option><option value="all">All (performance warning)</option>

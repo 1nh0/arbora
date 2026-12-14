@@ -186,7 +186,7 @@ def check_tree_name_font(browser):
                             ['dashboard.js', 'manager-tree-ui.js', 'manager-ui.js'], 'dashboard.html', {}, {})
     page.wait_for_function("document.querySelector('#managerCoverage').textContent.includes('3 tabs in the Tree')")
     expand_row(page, 'My Trees'); expand_row(page, 'Dynamic')
-    page.locator('#managerNewFolder').click(); dialog(page, 'Font Tree')
+    menu(page, 'Create', 'New Tree'); dialog(page, 'Font Tree')
     page.wait_for_function(f'__store["{KEY}"].session.folders.length===2')
     expand_row(page, 'Font Tree')
     menu(page, 'Actions for Font Tree', 'New Subfolder'); dialog(page, 'Plain Folder')
@@ -257,10 +257,17 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#managerSelectedCount').textContent==='1 tab selected'")
     page.locator('#managerCancelSelection').click()
 
-    page.locator('#managerNewFolder').click(); dialog(page, 'Work')
+    page.get_by_role('button', name='Create', exact=True).click()
+    creation_menu = page.locator('#contextMenu').get_by_role('menuitem')
+    expect(creation_menu).to_have_text(['New Tab', 'New Folder', 'New Tree'])
+    page.locator('#contextMenu').get_by_role('menuitem', name='New Tree', exact=True).click(); dialog(page, 'Work')
     page.wait_for_function(f'__store["{KEY}"].session.folders.length===2')
     expand_row(page,'Work')
-    menu(page, 'Actions for Work', 'New Subfolder'); dialog(page, 'Security')
+    menu(page, 'Create', 'New Folder')
+    work_id = next(f['id'] for f in saved(page)['session']['folders'] if f['name'] == 'Work')
+    page.locator('#managerDialogParent').select_option(work_id)
+    dialog(page)
+    dialog(page, 'Security')
     page.wait_for_function(f'__store["{KEY}"].session.folders.length===3')
     expand_row(page,'Security')
     s = saved(page)
@@ -303,6 +310,13 @@ with sync_playwright() as p:
     page.locator('#managerStatus button.close').click()
     expect(page.locator('#managerStatus')).to_be_hidden()
 
+    page.evaluate("ArboraSettingsTab('behavior')")
+    threshold = page.locator('#tabConfirmationThreshold')
+    expect(threshold).to_have_value('8')
+    threshold.fill('1')
+    threshold.press('Tab')
+    page.wait_for_function("__store.arboraAndroidTabConfirmation?.threshold === 1")
+    page.evaluate("ArboraDashboardShow('tree')")
     # Confirmed Close (issue #45 D1): after confirmation the linked native tab
     # is closed and the record moves to Closed Tabs with its UUID and path.
     menu(page, 'Actions for tab Gamma', 'Close…'); dialog(page, accept=False)
@@ -338,9 +352,13 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelectorAll('.manager-tab-row[data-link=linked]').length===3")
     assert len(saved(page)['session']['activeTabs']) == 3, 'the opened tab is linked, not adopted as a duplicate'
     assert any(t['title'] == 'Gamma' for t in saved(page)['session']['activeTabs']), 'a loading tab keeps the saved title'
+    page.evaluate("ArboraSettingsTab('behavior')")
+    page.locator('#confirmTabActions').uncheck()
+    page.wait_for_function("__store.arboraAndroidTabConfirmation?.enabled === false")
+    page.evaluate("ArboraSettingsTab('status'); ArboraDashboardShow('tree')")
     page.evaluate("chrome.storage.local.set({arboraAndroidNewTabOpensV1:'background'})")
 
-    # A deliberate row click on a linked entry requests focus exactly once.
+    # With confirmation disabled, a deliberate row click on a linked entry requests focus exactly once.
     page.locator('.manager-tab-row[data-link=linked] .manager-tab-button').first.click()
     page.wait_for_function("__nativeMutations.length===3")
     assert page.evaluate('__nativeMutations[2][0]') == 'update'
@@ -446,7 +464,7 @@ with sync_playwright() as p:
     expand_row(quick,'My Trees'); expand_row(quick,'Dynamic')
     assert quick.locator('.manager-folder-name').all_inner_texts() == ['Dynamic', 'Security']
     assert quick.evaluate(f'__store["{KEY}"].session.folders.find(f => f.type === "inbox").name') == 'Inbox'
-    quick.locator('#managerNewFolder').click(); dialog(quick, 'From popup')
+    menu(quick, 'Create', 'New Tree'); dialog(quick, 'From popup')
     quick.wait_for_function(f'__store["{KEY}"].session.folders.length===3')
     assert quick.evaluate('__forbidden') == [] and not quick_errors, quick_errors
     # Exercise the actual synced preview, restore dialog and on-demand row. Only the remote sync file is synthetic.
@@ -514,6 +532,7 @@ with sync_playwright() as p:
     assert page.evaluate("__tabs.filter(t=>t.url==='https://second.example/').length") == 1
     assert page.evaluate('__nativeMutations.length') == 2
     assert not errors, errors
+    page.evaluate("chrome.storage.local.set({arboraAndroidTabConfirmation:{enabled:true,threshold:1}})")
     page.evaluate("ArboraDashboardShow('sync')")
     page.get_by_role('button', name='Restore Remote tree to My Trees').click()
     page.locator('#restoreMode').select_option('replace')
@@ -538,7 +557,7 @@ with sync_playwright() as p:
     page.evaluate('window.__previewFailure = null')
     page.locator('#restoreApply').click()
     expect(page.locator('#restoreFeedback')).to_contain_text('restore 2 saved tabs on demand')
-    expect(page.locator('#restoreApply')).to_have_text('Confirm replacement')
+    expect(page.locator('#restoreApply')).to_have_text(re.compile(r'^Replace [0-9]+ Tabs?$'))
     assert page.evaluate('__nativeMutations.length') == 2
     # A lost reply on apply is not retried: the restore may have run, so the dialog says to check
     # My Trees and asks for a fresh preview instead of resending the same token.
@@ -546,9 +565,9 @@ with sync_playwright() as p:
     page.locator('#restoreApply').click()
     expect(page.locator('#restoreFeedback')).to_contain_text('may have finished. Check My Trees')
     assert page.evaluate('window.__applyPortFailures') == 0
-    expect(page.locator('#restoreApply')).to_have_text('Restore')
+    expect(page.locator('#restoreApply')).to_have_text('Replace')
     page.locator('#restoreApply').click()
-    expect(page.locator('#restoreApply')).to_have_text('Confirm replacement')
+    expect(page.locator('#restoreApply')).to_have_text(re.compile(r'^Replace [0-9]+ Tabs?$'))
     page.locator('#restoreApply').click()
     expect(page.locator('#syncRestoreDialog')).not_to_be_visible()
     assert len(saved(page)['session']['activeTabs']) == 2
@@ -622,6 +641,7 @@ with sync_playwright() as p:
     expect(page.get_by_role('button', name='Open all saved tabs that are not open')).to_have_count(0)
     assert not errors, errors
 
+    page.evaluate("chrome.storage.local.set({arboraAndroidTabConfirmation:{enabled:true,threshold:8}})")
     # AD6: Duplicate Tabs appear when a tab has the same address and title as another; Close other
     # duplicates keeps the tapped one.
     first = page.evaluate(f'__store["{KEY}"].session.activeTabs.find(t => t.url && t.title)')
@@ -675,16 +695,18 @@ with sync_playwright() as p:
         return [m for m in page.evaluate('__nativeMutations') if m[0] == 'create']
     before = page.evaluate(f'__store["{KEY}"].session.activeTabs.length')
     creates = len(new_tabs())
+    menu(page, 'Create', 'New Tab')
+    page.wait_for_function(f'__store["{KEY}"].session.activeTabs.length === {before + 1}')
     page.get_by_label('Actions for Dynamic', exact=True).click()
     page.locator('#contextMenu').get_by_role('menuitem', name='New Tab', exact=True).click()
-    page.wait_for_function(f'__store["{KEY}"].session.activeTabs.length === {before + 1}')
+    page.wait_for_function(f'__store["{KEY}"].session.activeTabs.length === {before + 2}')
     page.get_by_label(re.compile('^Actions for tab ')).first.click()
     new_tab = page.locator('#contextMenu').get_by_role('menuitem', name='New Tab', exact=True)
     expect(new_tab).to_be_enabled()
     new_tab.click()
-    page.wait_for_function(f'__store["{KEY}"].session.activeTabs.length === {before + 2}')
+    page.wait_for_function(f'__store["{KEY}"].session.activeTabs.length === {before + 3}')
     created = new_tabs()
-    assert len(created) == creates + 2 and all(m[1].get('active') is False for m in created[-2:]), created[-2:]
+    assert len(created) == creates + 3 and all(m[1].get('active') is False for m in created[-3:]), created[-3:]
     expect(page.locator('#newTabOpens')).to_have_value('background')
     expect(page.locator('#newTabOpensNote')).to_have_text('Active switches you away from Arbora to the new page. Background keeps you in Arbora.')
     assert not errors, errors

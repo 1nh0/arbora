@@ -43,6 +43,13 @@
    const limit=ManagerTreeUI.closedDisplayLimit(value);
    return limit===Infinity ? rows : rows.slice(0,limit);
  };
+ ManagerTreeUI.needsTabConfirmation = async function(count) {
+   const key = 'arboraAndroidTabConfirmation';
+   const values = await chrome.storage.local.get(key).catch(() => ({}));
+   const {enabled = true, threshold = 8} = values[key] ?? {};
+   const minimum = Number.isSafeInteger(threshold) && threshold >= 1 ? threshold : 8;
+   return enabled !== false && count >= minimum;
+ };
 ManagerTreeUI.mount=function(options={}){
   const CHANNEL = 'TabTreeManagerV1';
   const TAP_ACTION_KEY = 'arboraAndroidSingleTapAction';
@@ -315,10 +322,22 @@ ManagerTreeUI.mount=function(options={}){
   }
   const promptName = (titleText, value = '') => ask({kind: 'name', title: titleText, value});
   const confirmAction = (text, acceptLabel) => ask({kind: 'confirm', title: 'Please confirm', message: text, acceptLabel});
+  async function confirmTabs(action, count, message) {
+    if (!await ManagerTreeUI.needsTabConfirmation(count)) return true;
+    const tabs = count === 1 ? '1 Tab' : count + ' Tabs';
+    return confirmAction(message || action + ' ' + tabs + '?', action + ' ' + tabs);
+  }
+
+  // The dashboard Sync view uses the same cancellable dialog as the Tree.
+  ManagerTreeUI.confirmOpen = (message, count) => confirmAction(message, 'Open ' + count + (count === 1 ? ' Tab' : ' Tabs'));
 
   // ---- context menu (single column, as on Windows) -------------------------------
   const menuBox = $('contextMenu');
-  function hideMenu() { if (menuBox) { menuBox.classList.add('hidden'); menuBox.replaceChildren(); } }
+  const createButton = $('managerNewFolder');
+  function hideMenu() {
+    if (menuBox) { menuBox.classList.add('hidden'); menuBox.replaceChildren(); }
+    createButton.setAttribute('aria-expanded', 'false');
+  }
   function showMenu(anchor, entries) {
     menuBox.replaceChildren();
     for (const entry of entries) {
@@ -327,15 +346,27 @@ ManagerTreeUI.mount=function(options={}){
       const button = create('button', danger ? 'danger' : '', text);
       button.type = 'button'; button.setAttribute('role', 'menuitem'); button.disabled = !!disabled;
       if (checked !== undefined) { button.textContent = (checked ? '\u2713 ' : '') + text; button.setAttribute('role', 'menuitemradio'); button.setAttribute('aria-checked', String(checked)); }
-      button.addEventListener('click', () => { hideMenu(); Promise.resolve(fn?.(anchor)).catch(() => status('Change unavailable; previous Tree retained.')); });
+      button.addEventListener('click', () => {
+        hideMenu();
+        if (anchor === createButton) createButton.focus();
+        Promise.resolve(fn?.(anchor)).catch(() => status('Change unavailable; previous Tree retained.'));
+      });
       menuBox.append(button);
     }
     menuBox.classList.remove('hidden');
+    createButton.setAttribute('aria-expanded', String(anchor === createButton));
+    if (anchor === createButton) menuBox.querySelector('button:not(:disabled)')?.focus();
     const box = anchor.getBoundingClientRect();
     menuBox.style.left = Math.max(4, Math.min(box.left, innerWidth - menuBox.offsetWidth - 5)) + 'px';
     menuBox.style.top = Math.max(4, Math.min(box.bottom, innerHeight - menuBox.offsetHeight - 5)) + 'px';
   }
   document.addEventListener('pointerdown', event => { if (!event.target.closest?.('#contextMenu')) hideMenu(); });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && createButton.getAttribute('aria-expanded') === 'true') {
+      hideMenu();
+      createButton.focus();
+    }
+  });
   addEventListener('blur', hideMenu);
   function menu(label, entries) {
     const more = create('button', 'more manager-menu', '⋯');
@@ -442,10 +473,15 @@ ManagerTreeUI.mount=function(options={}){
     picker.showModal();
   }
 
+  async function newTab(placement) {
+    if (await confirmTabs('Open', 1, 'Open a new tab?')) {
+      return command({type: 'NEW_TAB', ...placement});
+    }
+  }
   function folderMenu(s, folder) {
     const isInbox = folder.id === s.inboxId, isTree = folder.type === 'tree';
     // 0.9.3: New Tab at the end of this folder or Tree (Windows CD1, folder and Tree menus).
-    const entries = [['New Tab', () => command({type: 'NEW_TAB', folderId: folder.id})], ['New Subfolder', async () => {
+    const entries = [['New Tab', () => newTab({folderId: folder.id})], ['New Subfolder', async () => {
       const value = await promptName('Name for a folder inside "' + folder.name + '"');
       if (value) await command({type: 'CREATE_FOLDER', parentId: folder.id, name: value});
     }]];
@@ -479,8 +515,9 @@ ManagerTreeUI.mount=function(options={}){
     }]);
     return menu('Actions for ' + folder.name, entries);
   }
-  function activate(tab, link) {
+  async function activate(tab, link) {
     if (link === 'linked' || link === 'linked-provisional') {
+      if (!await confirmTabs('Activate', 1)) return;
       return request('FOCUS_TAB', {tabId: tab.id}).then(() => status('Requested activation of the linked browser tab. No tabs were moved or closed.', 'auto'), error => status(error.message));
     }
     if (link === 'unlinked') return openInBrowser(tab);
@@ -505,7 +542,7 @@ ManagerTreeUI.mount=function(options={}){
     }
     feedback('');
     const text = 'Open one new browser tab for "' + tabLabel(tab).slice(0, 80) + '"?' + (tab.url ? '\n' + tab.url.slice(0, 300) : '');
-    const confirmed = await confirmAction(text, 'Open tab');
+    const confirmed = await confirmTabs('Open', 1, text);
     if (!confirmed) { log('cancelled'); return; }
     log('confirmed');
     const result = await command({type:'OPEN_IN_BROWSER',tabId:tab.id,confirmed:true,activateIfAlreadyOpen:true},
@@ -519,7 +556,7 @@ ManagerTreeUI.mount=function(options={}){
     const s = session();
     return menu('Actions for tab ' + tabLabel(tab).slice(0, 60), () => [
       // 0.9.3: New Tab opens directly under this tab (Windows CD1, tab menu).
-      ['New Tab', () => command({type: 'NEW_TAB', afterTabId: tab.id})], ['New Window', null, true], ['Duplicate', null, true], null,
+      ['New Tab', () => newTab({afterTabId: tab.id})], ['New Window', null, true], ['Duplicate', null, true], null,
       [link === 'unlinked' ? 'Open in browser…' : 'Activate', () => activate(tab, link), !open && link !== 'unlinked'],
       ['Reload', null, true], ['Hibernate', null, true], null,
       ['Pin', null, true], null,
@@ -542,11 +579,11 @@ ManagerTreeUI.mount=function(options={}){
         const label = '"' + tabLabel(tab).slice(0, 80) + '"';
         if (!linked) {
           const text = label + ' isn’t open in Vivaldi. Move it to Closed Tabs with its original folder path?';
-          if (await confirmAction(text, 'Close tab')) await command({type: 'CLOSE_TABS', tabIds: [tab.id], confirmed: true});
+          if (await confirmTabs('Close', 1, text)) await command({type: 'CLOSE_TABS', tabIds: [tab.id], confirmed: true});
           return;
         }
         const text = 'Close the browser tab for ' + label + '? Its record moves to Closed Tabs with its original folder path, like Close on Windows.';
-        if (await confirmAction(text, 'Close tab')) await command({type: 'CLOSE_TAB', tabId: tab.id, confirmed: true});
+        if (await confirmTabs('Close', 1, text)) await command({type: 'CLOSE_TAB', tabId: tab.id, confirmed: true});
       }, false, true], null,
       ['Expand All Folders', null, true], ['Collapse All Folders', null, true]
     ]);
@@ -635,6 +672,7 @@ ManagerTreeUI.mount=function(options={}){
       if (link === 'unlinked') { await openInBrowser(tab); return; }
       if (link !== 'linked' && link !== 'linked-provisional') { status('This saved tab is waiting to be seen by Vivaldi.', 'auto'); return; }
       try {
+        if (!await confirmTabs('Activate', 1)) return;
         await request('FOCUS_TAB', {tabId: tab.id});
         status('Requested activation of the linked browser tab. No tabs were moved or closed.', 'auto');
       } catch (error) { status(error.message); }
@@ -651,7 +689,6 @@ ManagerTreeUI.mount=function(options={}){
     return open;
   }
   function hint(container, text) { container.append(create('p', 'hint', text)); }
-  const CONFIRM_ABOVE = 8;
   const linkOf = tab => state.data.links?.[tab.id] || 'unlinked';
   function viewRow(s, tab, extra = [], twoLines = false) {
     const where = folderLabel(s, s.folders.find(f => f.id === tab.folderId) || {name: '?', parentId: null}, twoLines ? ' › ' : ' / ');
@@ -684,7 +721,7 @@ ManagerTreeUI.mount=function(options={}){
       for (const tab of group) {
         box.append(viewRow(s, tab, [['Close other duplicates', async () => {
           const others = group.filter(t => t.id !== tab.id).map(t => t.id);
-          if (others.length > CONFIRM_ABOVE && !await confirmAction('Close ' + others.length + ' other duplicates of "' + tabLabel(tab).slice(0, 60) + '"?', 'Close')) return;
+          if (!await confirmTabs('Close', others.length, 'Close ' + others.length + ' other duplicates of "' + tabLabel(tab).slice(0, 60) + '"?')) return;
           const result = await command({type: 'CLOSE_TABS', tabIds: others, confirmed: true}, {quiet: true});
           if (result?.result) status('Closed ' + result.result.closed + ' other duplicate(s); kept this one.', 'auto');
         }]], true));
@@ -699,7 +736,7 @@ ManagerTreeUI.mount=function(options={}){
     const box = create('div', 'manager-folder'); box.id = 'managerHibernatedTabs';
     container.append(box);
     const wakeAll = async () => {
-      if (tabs.length > CONFIRM_ABOVE && !await confirmAction('Wake ' + tabs.length + ' hibernated tabs? They load again in the background.', 'Wake all')) return;
+      if (!await confirmTabs('Wake', tabs.length, 'Wake ' + tabs.length + ' hibernated tabs? They load again in the background.')) return;
       const result = await command({type: 'WAKE_TABS', tabIds: tabs.map(t => t.id), confirmed: true}, {quiet: true});
       if (result?.result) status('Woke ' + result.result.woken + ' tab(s).', 'auto');
       void refresh();
@@ -731,7 +768,7 @@ ManagerTreeUI.mount=function(options={}){
           : Array.isArray(tab.sourcePathNames) ? tab.sourcePathNames : [];
         const where = names.length ? names.join(' / ') : 'unknown place';
         const reopen = async () => {
-          if (await confirmAction('Reopen "' + tabLabel(tab).slice(0, 80) + '" in its original folder?', 'Reopen'))
+          if (await confirmTabs('Reopen', 1, 'Reopen "' + tabLabel(tab).slice(0, 80) + '" in its original folder?'))
             await command({type:'REOPEN_AND_OPEN',tabId:tab.id,confirmed:true});
         };
         const r = row({title: tabLabel(tab), favicon: tab.url, depth, label: 'Reopen ' + tabLabel(tab).slice(0, 60) + ' in the Tree',
@@ -842,7 +879,7 @@ ManagerTreeUI.mount=function(options={}){
     b.addEventListener('click', async () => {
       const eligible=notOpenTabs().filter(t=>ManagerTreeUI.savedOpenAllowed(t.url)).length;
       if (!eligible) return;
-      if (await confirmAction('Open ' + eligible + ' saved tab(s) in Vivaldi one at a time? Each tab finishes loading before the next opens, in the background. You can stop at any time.', 'Open all'))
+      if (await confirmTabs('Open', eligible, 'Open ' + eligible + ' saved tab(s) in Vivaldi one at a time? Each tab finishes loading before the next opens, in the background. You can stop at any time.'))
         await openAllPaced(eligible);
     });
     return b;
@@ -1051,7 +1088,7 @@ ManagerTreeUI.mount=function(options={}){
   }
   function toolEntries() {
     return [
-      ['New Tree', () => $('managerNewFolder').click()],
+      ['New Tree', createTree],
       [state.selectionMode ? 'Stop selecting tabs' : 'Select tabs', () => $('managerSelect').click()], null,
       ...(options.tools || []), ...(globalThis.ArboraDashboardShow ? [['Native stacks', () => globalThis.ArboraDashboardShow('stacks')], ['Settings and files', () => globalThis.ArboraDashboardShow('settings')]] : []),
       null, ['Expand All Folders', () => { for (const f of session()?.folders || []) setExpanded('folder:' + f.id,true); renderTree(); }],
@@ -1097,9 +1134,26 @@ ManagerTreeUI.mount=function(options={}){
       return false;
     }
   }
-  $('managerNewFolder').addEventListener('click', async () => {
+  async function createTree() {
     const value = await promptName('Name for a new Tree');
     if (value) await command({type: 'CREATE_FOLDER', name: value, parentId: null});
+  }
+  async function createFolder() {
+    const s = session();
+    if (!s) return;
+    const choices = s.folders.map(folder => ({id: folder.id, label: folderLabel(s, folder)}));
+    const parentId = await ask({kind: 'parent', title: 'Choose where to create the folder', choices, acceptLabel: 'Next'});
+    if (!parentId) return;
+    const name = await promptName('Name for a new folder');
+    if (name) await command({type: 'CREATE_FOLDER', parentId, name});
+  }
+  createButton.addEventListener('click', () => {
+    const folderId = session()?.inboxId;
+    showMenu(createButton, [
+      ['New Tab', () => newTab({folderId}), !folderId],
+      ['New Folder', createFolder, !folderId],
+      ['New Tree', createTree, !folderId],
+    ]);
   });
   $('managerSelect').addEventListener('click', () => {
     if (state.selectionMode) clearSelection(); else state.selectionMode = true;
@@ -1114,17 +1168,15 @@ ManagerTreeUI.mount=function(options={}){
     const tabIds = [...state.selected], inboxId = session()?.inboxId;
     if (tabIds.length && inboxId) await command({type: 'MOVE_TABS', folderId: inboxId, tabIds});
   });
-  // AD3: close several selected tabs at once; asks first above 8 (the shared confirmation number).
+  // AD3: close selected tabs using the shared confirmation preference.
   $('managerCloseSelected').addEventListener('click', async () => {
     const tabIds = [...state.selected];
     const links = tabIds.map(id => state.data?.links?.[id] || 'unlinked');
     globalThis.ArboraDebug?.log('close-selected-tapped', {count: tabIds.length, busy: state.busy, open: links.filter(l => l !== 'unlinked').length});
     if (!tabIds.length) return;
-    if (tabIds.length > CONFIRM_ABOVE) {
-      const ok = await confirmAction('Close ' + tabIds.length + ' tabs? Open ones close in Vivaldi, and every entry moves to Closed Tabs with its folder path.', 'Close ' + tabIds.length + ' tabs');
-      globalThis.ArboraDebug?.log('close-selected-confirm', {count: tabIds.length, ok: Boolean(ok)});
-      if (!ok) return;
-    }
+    const ok = await confirmTabs('Close', tabIds.length, 'Close ' + tabIds.length + ' tabs? Open ones close in Vivaldi, and every entry moves to Closed Tabs with its folder path.');
+    globalThis.ArboraDebug?.log('close-selected-confirm', {count: tabIds.length, ok});
+    if (!ok) return;
     const result = await command({type: 'CLOSE_TABS', tabIds, confirmed: true}, {quiet: true});
     globalThis.ArboraDebug?.log('close-selected-result', result?.result ? {closed: result.result.closed, failed: result.result.failed} : {noResult: true, status: $('managerStatus').textContent.slice(0, 200)});
     if (result?.result) status('Closed ' + result.result.closed + ' tab(s)' + (result.result.failed ? '; ' + result.result.failed + ' could not be closed.' : '.'), result.result.failed ? 'stay' : 'auto');

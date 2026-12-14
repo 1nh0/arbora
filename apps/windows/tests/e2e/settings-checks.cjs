@@ -10,6 +10,9 @@ module.exports = async function settingsChecks(t, context, origin, panelPath) {
   const panel = await context.newPage();
   await panel.goto(origin + '/' + panelPath);
   await applyFixture(panel, 'fixture-seed');
+  const trees = panel.locator('.trees-section > .section-header');
+  await trees.waitFor();
+  if (await trees.getAttribute('aria-expanded') === 'false') await trees.click();
   await panel.getByText('Synthetic Tree appearance', { exact: true }).waitFor();
   const opened = context.waitForEvent('page');
   await panel.getByRole('button', { name: 'Settings' }).click();
@@ -35,7 +38,7 @@ module.exports = async function settingsChecks(t, context, origin, panelPath) {
     await tab('Search').press('ArrowLeft');
     assert.equal(await tab('Behaviour').getAttribute('aria-selected'), 'true');
     await settings.getByLabel('Middle-click on a tab').selectOption('reload');
-    await settings.getByLabel('Confirm when closing or deleting more than N items').fill('3');
+    await settings.getByLabel('Confirm at this many tabs or more').fill('3');
     await settings.getByLabel('Confirm when duplicating more than N tabs').fill('12');
     await settings.getByLabel('Consider a tab inactive after N days').fill('30');
     await settings.getByLabel('Show unread tabs in semi-bold in the Trees').uncheck();
@@ -60,7 +63,27 @@ module.exports = async function settingsChecks(t, context, origin, panelPath) {
     await tab('Search').click();
     assert.equal(await settings.getByLabel('Search results').inputValue(), 'list');
     await tab('Behaviour').click();
-    assert.equal(await settings.getByLabel('Confirm when closing or deleting more than N items').inputValue(), '3');
+    assert.equal(await settings.getByLabel('Confirm at this many tabs or more').inputValue(), '3');
+    const confirmation = settings.getByRole('checkbox', { name: 'Confirm tab actions' });
+    assert.equal(await confirmation.isChecked(), true);
+    await confirmation.uncheck();
+    await settings.waitForFunction(async () => (await chrome.storage.local.get('confirmTabActions')).confirmTabActions === false);
+    await settings.reload();
+    await tab('Behaviour').click();
+    assert.equal(await confirmation.isChecked(), false);
+    await confirmation.check();
+
+    const restoreMode = settings.getByRole('group', { name: 'Restore mode' });
+    assert.equal(await restoreMode.getByRole('radio').count(), 3);
+    assert.equal(await restoreMode.getByRole('radio', { name: 'Fresh restore session' }).isChecked(), true);
+    await restoreMode.getByRole('radio', { name: 'On-demand tabs' }).check();
+    await settings.waitForFunction(async () => (await chrome.storage.local.get('arboraRestoreMode')).arboraRestoreMode === 'demand');
+    await settings.reload();
+    await tab('Debug').click();
+    assert.equal(await restoreMode.isVisible(), false);
+    await tab('Behaviour').click();
+    assert.equal(await restoreMode.getByRole('radio', { name: 'On-demand tabs' }).isChecked(), true);
+    await restoreMode.getByRole('radio', { name: 'Fresh restore session' }).check();
   });
 
   await t.test('ST-04: Light and Dark row colours are independent and reset together', async () => {

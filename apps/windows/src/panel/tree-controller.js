@@ -1,6 +1,6 @@
 import { findItem } from '../shared/tree-actions.js';
 import { countTabs, findClosedItem } from '../shared/closed-history.js';
-import { askText, beginRename, confirmAction, copyText, restoreChoice, showContextMenu } from './feedback.js';
+import { askText, beginRename, confirmAction, confirmTabAction, copyText, restoreChoice, showContextMenu } from './feedback.js';
 import { openIconWindow } from './icon-window.js';
 import { renderNoMatches, renderSearchList, renderTreeLayout } from './tree-layout.js';
 import { panelId, panelLifecycle, panelMark } from './timing-client.js';
@@ -177,9 +177,10 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     port.postMessage({ action: { type, id, ...details } });
   }
 
-  function requestSession(action) {
+  async function requestSession(action) {
     if (!port || (snapshot?.restoring && action.type!=='cancel-native')) return Promise.reject(new Error('The Trees are still loading.'));
     if (action.type === 'open-session') action = {...action, panelContext:{id:panelId, visibility:document.visibilityState}};
+    if (action.type === 'open-session-part' && !await confirmTabAction('Open', countTabs(action.trees))) return;
     return ask(action);
   }
 
@@ -265,8 +266,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
           if (selectionDomain === 'synced' && selection.size > 1) {
             const selected = selectedSyncedTabs(device);
             showContextMenu(event, syncedSelectionMenu(selected.length, {
-              open: () => ask({ type: 'open-synced-tabs', tabs: selected })
-                .catch(() => showMessage("Arbora couldn't open the selected synced tabs.")),
+              open: () => openSyncedTabs(selected),
             }));
             return;
           }
@@ -290,7 +290,9 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     const deviceName = device.name ?? device.filename.slice(0, -7);
     try {
       const autoSave = (await chrome.storage.local.get(autoSaveKey))[autoSaveKey] !== false;
-      const mode = await restoreChoice({ title: `Restore ${label || deviceName}`, words: restoreWords(scope), autoSave });
+      const count = windows ? windows.reduce((sum, entry) => sum + countTabs(entry.trees), 0) : countTabs([item]);
+      const tabCount = needsConfirmation('restore', count, await readPreferences()) ? count : 0;
+      const mode = await restoreChoice({ title: `Restore ${label || deviceName}`, words: restoreWords(scope), autoSave, tabCount });
       if (!mode) return;
       if (mode === 'replace') {
         await ask({ type: 'replace-synced', scope, item, windows, deviceName, icons, autoSave, treeNameBoldDefault: device.document?.treeNameBoldDefault });
@@ -302,7 +304,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
             : [syncedPartTree(scope, item, deviceName)];
           await ask({ type: 'open-session-part', trees, icons, synced: true });
         }
-      } else openSyncedPart(item, device, { icons });
+      } else await openSyncedPart(item, device, { icons }, { confirmed: true });
     } catch {
       showMessage("Arbora couldn't restore the synced item.");
     }
@@ -310,14 +312,26 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
 
   function openSyncedTab(node, active) {
     const { url, title, customName } = node;
-    void ask({ type: 'open-synced-tabs', tabs: [{ url, title, customName }], active })
-      .catch(() => showMessage("Arbora couldn't open this synced tab."));
+    return openSyncedTabs([{ url, title, customName }], active);
   }
 
-  function openSyncedPart(node, device, document) {
+  async function openSyncedTabs(tabs, active) {
+    try {
+      if (await confirmTabAction('Open', tabs.length)) await ask({ type: 'open-synced-tabs', tabs, active });
+    } catch {
+      showMessage("Arbora couldn't open the selected synced tabs.");
+    }
+  }
+
+  async function openSyncedPart(node, device, document, { confirmed = false } = {}) {
     const copied = node.kind === 'tree' && node.isDefault ? { ...node, name: device.name, isDefault: false } : node;
-    void ask({ type: 'open-synced-part', item: copied, icons: document.icons ?? {} })
-      .catch(() => showMessage("Arbora couldn't open the synced item."));
+    try {
+      if (confirmed || await confirmTabAction('Open', countTabs([copied]))) {
+        await ask({ type: 'open-synced-part', item: copied, icons: document.icons ?? {} });
+      }
+    } catch {
+      showMessage("Arbora couldn't open the synced item.");
+    }
   }
 
   function syncedUrls(node) {
@@ -459,13 +473,27 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     if (confirmingClose) return;
     confirmingClose = true;
     try {
-      const { tabs, total } = contents;
-      const dialog = contents.folder ? closeFolderDialog(contents.folder, contents, incognito) : {
-        title: `Close ${tabs} tabs?`,
-        text: incognito ? 'This cannot be undone.' : 'You can restore them from Closed.',
-        action: `Close ${tabs} Tabs`,
+      const { tabs } = contents;
+      const noun = tabs === 1 ? 'tab' : 'tabs';
+      const action = `Close ${tabs} ${tabs === 1 ? 'Tab' : 'Tabs'}`;
+      const note = incognito ? 'This cannot be undone.' : 'You can restore them from Closed.';
+      const other = contents.keepTitle !== undefined;
+      const dialog = contents.folder ? { ...closeFolderDialog(contents.folder, contents, incognito), action } : {
+        title: `Close ${tabs} ${other ? 'other ' : ''}${noun}?`,
+        text: other ? `This keeps "${contents.keepTitle}" and closes the other ${noun} with the same address and title. ${note}` : note,
+        action,
       };
-      if (await confirmAction(dialog)) command({ ...details, confirmedCount: total });
+      if (await confirmAction(dialog)) command({ ...details, confirmedCount: tabs });
+    } finally {
+      confirmingClose = false;
+    }
+  }
+
+  async function confirmWorkerTabs({ action, count }, details) {
+    if (confirmingClose) return;
+    confirmingClose = true;
+    try {
+      if (await confirmTabAction(action, count, { force: true })) command({ ...details, confirmedCount: count });
     } finally {
       confirmingClose = false;
     }
@@ -614,50 +642,24 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     send('show-in-tree', node.id);
   }
 
-  async function closeOthers(node, { key, ids }) {
+  function closeOthers(node, { key, ids }) {
     const otherIds = ids.filter((id) => {
       const tab = findItem(snapshot.state, id)?.node;
       return id !== node.id && tab && duplicateKey(tab.url, tab.title) === key;
     });
-    if (!otherIds.length) return;
-    const count = otherIds.length;
-    const tabs = count === 1 ? 'tab' : 'tabs';
-    try {
-      if (needsConfirmation('close-other-duplicates', count, await readPreferences()) &&
-          !await confirmAction({
-            title: `Close ${count} other ${tabs}?`,
-            text: `This keeps "${node.customName ?? (node.title || node.url)}" and closes the other ${tabs} with the same address and title. You can restore ${count === 1 ? 'it' : 'them'} from Closed.`,
-            action: `Close ${count} ${count === 1 ? 'Tab' : 'Tabs'}`,
-          })) return;
-      command({ type: 'close-other-duplicates', tabId: node.id, ids: otherIds, key });
-    } catch {
-      showMessage("Arbora couldn't read Settings.");
-    }
+    if (otherIds.length) command({ type: 'close-other-duplicates', tabId: node.id, ids: otherIds, key });
   }
 
-  async function wakeTabs(ids, confirmation) {
+  function wakeTabs(ids) {
     const discarded = ids.filter((id) => snapshot.tabDisplay?.[id]?.discarded);
-    const count = discarded.length;
-    if (!count) return;
-    const noun = count === 1 ? 'tab' : 'tabs';
-    try {
-      if (confirmation && needsConfirmation(confirmation, count, await readPreferences()) &&
-          !await confirmAction({
-            title: `Wake ${count} ${noun}?`,
-            text: `This loads ${count} ${count === 1 ? 'page' : 'pages'} at once.`,
-            action: `Wake ${count} ${count === 1 ? 'Tab' : 'Tabs'}`,
-          })) return;
-      command({ type: 'wake-tabs', ids: discarded });
-    } catch {
-      showMessage("Arbora couldn't read Settings.");
-    }
+    if (discarded.length) command({ type: 'wake-tabs', ids: discarded });
   }
 
   const markRead = (ids) => send('mark-read', undefined, { ids });
   const viewMenu = (view, ids) => (event) => showContextMenu(event, viewHeaderMenu(view, {
     markRead: () => markRead(ids),
     hibernate: () => command({ type: 'hibernate-items', ids }),
-    wake: () => wakeTabs(ids, 'wake-all'),
+    wake: () => wakeTabs(ids),
   }, { views, toggleView: syncToggleView, incognito, syncConnected: syncAvailable }));
 
   const restoreClosed = (details, active = true) => command({ type: 'restore-closed', ...details, active });
@@ -741,7 +743,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
         const ids = [...selection];
         const actions = selectionActions(ids, id);
         showContextMenu(event, view ? viewSelectionMenu(view, ids.length, {
-          ...actions, markRead: () => markRead(ids), wake: () => wakeTabs(ids, 'wake-tabs'),
+          ...actions, markRead: () => markRead(ids), wake: () => wakeTabs(ids),
         }) : selectionMenu(ids.length, actions, { incognito }));
         return;
       }
@@ -980,10 +982,13 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
           expanded: syncedExpansion[`${device.filename}:window:${index}`] ?? false, children: matched,
           onContextMenu: (event) => showContextMenu(event, syncedItemMenu('window', {
             restore: () => restoreSynced('window', { windows: [window], device, icons: doc.icons ?? {}, label: windowLabel }),
-            open: () => {
+            open: async () => {
               const roots = window.trees.map((tree) => tree.isDefault ? { ...tree, name: displayName, isDefault: false } : tree);
-              void ask({ type: 'open-session-part', trees: roots, icons: doc.icons ?? {}, synced: true })
-                .catch(() => showMessage("Arbora couldn't open the synced window."));
+              try {
+                if (await confirmTabAction('Open', countTabs(roots))) {
+                  await ask({ type: 'open-session-part', trees: roots, icons: doc.icons ?? {}, synced: true });
+                }
+              } catch { showMessage("Arbora couldn't open the synced window."); }
             },
             copy: () => copyText(window.trees.flatMap(syncedUrls).join('\n'), showMessage),
             save: () => saveSession('synced', { document: syncedWindowDocument(doc, index), scope: 'window' }, displayName),
@@ -1025,6 +1030,13 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
         onContextMenu: (event) => showContextMenu(event, syncedDeviceMenu({
           restore: () => restoreSynced('device', { windows: treeWindows, device, icons: doc.icons ?? {}, label: displayName }),
           openAll: async () => {
+            const count = treeWindows.reduce((sum, entry) => sum + countTabs(entry.trees), 0);
+            try {
+              if (!await confirmTabAction('Open', count)) return;
+            } catch {
+              showMessage("Arbora couldn't read Settings.");
+              return;
+            }
             let failed = false;
             for (const source of treeWindows) {
               const roots = source.trees.map((tree) => tree.isDefault
@@ -1168,6 +1180,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
       if (message.confirmDuplicate !== undefined) void confirmDuplicate(message.confirmDuplicate, message.command);
       if (message.confirmDelete !== undefined) void confirmDelete(message.confirmDelete, message.command);
       if (message.confirmClose) void confirmClose(message.confirmClose, message.command);
+      if (message.confirmTabs) void confirmWorkerTabs(message.confirmTabs, message.command);
       if (message.editLock !== undefined) {
         editLock = message.editLock;
         editLockListener?.(editLock);

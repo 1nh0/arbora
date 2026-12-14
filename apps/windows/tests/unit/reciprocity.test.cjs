@@ -1316,6 +1316,41 @@ test('RM1-RM4: batch commands reload loaded tabs, hibernate, close tabs and open
   await assert.rejects(engine.run({ type: 'close-tabs', ids: [folder.id] }), /Expected an open tab/);
 });
 
+test('tab confirmations leave live and Closed state unchanged until the command is approved', async () => {
+  const { add, engine, browser, nativeTabs } = await setup();
+  add({ id: 2, windowId: 1 });
+  const [first, second] = (await engine.snapshot()).windows[0].trees[0].children;
+  let preferences = { confirmTabActions: true, closeThreshold: 1 };
+  browser.storage.local.get = async () => preferences;
+  const removed = [];
+  const opened = [];
+  browser.tabs.remove = async (ids) => { removed.push(ids); };
+  browser.tabs.create = async (options) => { opened.push(options); };
+
+  const before = await engine.snapshot();
+  assert.deepEqual(await engine.run({ type: 'close', tabId: second.id }), { confirmClose: { tabs: 1, total: 1 } });
+  assert.deepEqual(await engine.run({ type: 'activate', tabId: second.id }), { confirmTabs: { action: 'Activate', count: 1 } });
+  assert.deepEqual(await engine.run({ type: 'open', tabId: first.id }), { confirmTabs: { action: 'Open', count: 1 } });
+  assert.deepEqual((await engine.snapshot()).windows, before.windows);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(opened, []);
+
+  await engine.run({ type: 'close', tabId: second.id, confirmedCount: 1 });
+  assert.deepEqual(removed, [2]);
+  nativeTabs.delete(2);
+  browser.tabs.onRemoved.emit(2, { windowId: 1, isWindowClosing: false });
+  const closed = (await engine.snapshot()).closed.groups;
+  assert.equal(closed.flatMap(({ items }) => items).length, 1);
+  assert.deepEqual(await engine.run({ type: 'restore-closed', ids: [second.id], active: true }),
+    { confirmTabs: { action: 'Reopen', count: 1 } });
+  assert.deepEqual((await engine.snapshot()).closed.groups, closed);
+  assert.deepEqual(opened, []);
+
+  preferences = { confirmTabActions: false, closeThreshold: 1 };
+  await engine.run({ type: 'close', tabId: first.id });
+  assert.deepEqual(removed, [2, 1]);
+});
+
 test('CR1: closing a folder files it with its subtree in Closed and does not file its tabs twice', async () => {
   const { add, engine, model, browser } = await setup();
   add({ id: 2, windowId: 1 });

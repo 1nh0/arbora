@@ -17,7 +17,6 @@
   let collapsed = null; // Set of explicitly expanded keys; no preference means collapsed
   let lastView = null;
   const Location = globalThis.ArboraSyncLocation;
-  const confirmAbove = 8;
   const manualResult = document.createElement('p');
   manualResult.id = 'syncManualResult'; manualResult.className = 'muted';
   manualResult.setAttribute('role', 'status');
@@ -82,10 +81,13 @@
     void chrome.tabs.create({url: parsed.href, active: false});
   }
 
-  function openMany(urls, label) {
+  async function openMany(urls, label) {
     const list = urls.filter(url => /^https?:/i.test(url));
     if (!list.length) return;
-    if (list.length > confirmAbove && !globalThis.confirm(`Open ${list.length} tabs from ${label} on this phone?`)) return;
+    const count = list.length;
+    const noun = count === 1 ? 'tab' : 'tabs';
+    if (await ManagerTreeUI.needsTabConfirmation(count) &&
+        !await ManagerTreeUI.confirmOpen(`Open ${count} ${noun} from ${label} on this phone?`, count)) return;
     for (const url of list) openUrl(url);
   }
 
@@ -205,7 +207,7 @@
     function feedback(message) { text('restoreFeedback', message); }
     function reset() {
       preview = null;
-      accept.textContent = 'Restore';
+      accept.textContent = mode.value === 'replace' ? 'Replace' : 'Restore';
       feedback('');
     }
     async function submit() {
@@ -220,11 +222,13 @@
           globalThis.ArboraDebug?.log('restore-dialog-preview', {mode:request.mode});
           preview = await sendAwake('RESTORE', {...request, type:'preview'});
           globalThis.ArboraDebug?.log('restore-dialog-preview-ok', {tabs:preview.count, closing:preview.closing});
-          if (request.mode === 'replace') {
-            feedback('Replace this phone’s session with “' + label + '”? Close ' + preview.closing +
-              ' current Vivaldi tabs and restore ' + preview.count + ' saved tabs on demand.' +
-            (preview.skipped ? ' ' + preview.skipped + ' already in My Trees will be skipped.' : ''));
-            accept.textContent = 'Confirm replacement';
+          const affected = preview.count + (request.mode === 'replace' ? preview.closing : 0);
+          if (await ManagerTreeUI.needsTabConfirmation(affected)) {
+            feedback(request.mode === 'replace'
+              ? 'Close ' + preview.closing + ' current Vivaldi tabs and restore ' + preview.count + ' saved tabs on demand?'
+              : 'Restore ' + preview.count + ' saved tabs from “' + label + '”?');
+            accept.textContent = (request.mode === 'replace' ? 'Replace ' : 'Restore ') + affected +
+              (affected === 1 ? ' Tab' : ' Tabs');
             return;
           }
         }
@@ -346,7 +350,7 @@
       if (child.kind === 'tab') {
         const title = child.customName || child.title || child.url || 'Untitled';
         const r = row({title, favicon: child.url, depth, cls: 'sync-tab-row', label: title.slice(0, 80),
-          onActivate: () => openUrl(child.url)});
+          onActivate: () => void openMany([child.url], child.title || 'synced tabs')});
         r.title = child.url ? child.url.slice(0, 200) : '';
         container.append(r);
       } else if (child.kind === 'folder' || child.kind === 'tree') {
