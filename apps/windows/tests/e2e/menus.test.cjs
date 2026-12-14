@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
+const { expandAll, reveal } = require('./expansion.cjs');
 const { browserTest, withExtension } = require('./harness.cjs');
 
 // RM-01, RM-03, RM-04, RM-05, RM-08: the right-click menus, in a disposable profile with synthetic tabs.
@@ -19,7 +20,10 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
     const selected = () => panel.locator('#trees .cards .row-selected').evaluateAll((rows) => rows.map((item) => item.dataset.itemId));
     const selectTabs = async (ids) => {
       const active = await panel.locator('#trees .cards .row-tab.row-active').getAttribute('data-item-id');
-      const toggle = (id) => title(id).click({ modifiers: ['Control'] });
+      const toggle = async (id) => {
+        await reveal(panel, title(id));
+        await title(id).click({ modifiers: ['Control'] });
+      };
       // If the active tab is in the set, start with it so the later clicks cannot toggle it off.
       if (ids.includes(active)) await toggle(active);
       for (const id of ids) if (id !== active) await toggle(id);
@@ -35,8 +39,9 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
       const tab = await worker.evaluate((url) => chrome.tabs.create({ url, active: false }), 'about:blank#' + name);
       return { native: tab.id, id: await modelId(tab.id) };
     };
+    // #331: rows start collapsed (new folders and Trees, Closed groups); open what hides the target.
     const rightClick = async (locator) => {
-      await locator.waitFor();
+      await reveal(panel, locator);
       await locator.click({ button: 'right' });
       await menu.waitFor();
     };
@@ -53,6 +58,7 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
       await rename.fill(name);
       await rename.press('Enter');
       await row(id).getByText(name, { exact: true }).waitFor();
+      await expandAll(panel);
       return id;
     };
     const place = (id, target, position = 'inside') => panel.evaluate((message) => new Promise((resolve) => {
@@ -69,6 +75,7 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
       }
     });
     const recorded = () => worker.evaluate(() => recorded.splice(0));
+    await expandAll(panel);
     const work = await folderIn(root, 'Work');
     const single = await open('single');
     await place(single.id, work);
@@ -273,7 +280,7 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
       await eventually(() => row(closing).count(), 0);
       await eventually(() => nativeTabs().then((tabs) => tabs.some(({ id }) => id === tab.native)), false);
       // CR1: the folder with its tab is in the Closed section, once.
-      await panel.locator('.closed-card .row-folder').getByText('To close', { exact: true }).waitFor();
+      await reveal(panel, panel.locator('.closed-card .row-folder').getByText('To close', { exact: true }));
       assert.equal(await panel.locator('.closed-card .row-tab').count(), closedTabs + 1);
     });
 

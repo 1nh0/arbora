@@ -6,6 +6,7 @@ const path = require('node:path');
 const { arboraWorker, browserTest, extension, extensionHost, extensionOrigin, withProfile } = require('./harness.cjs');
 const { profileRoot, removeProfile, syncFolderPrefix, syncProfilePrefixes, withDeadline } = require('./browser-cleanup.cjs');
 const { encryptionSecrets, scanStorage } = require('./storage-leaks.cjs');
+const { expandAll } = require('./expansion.cjs');
 
 const settingsPath = '/src/settings/settings.html#sessions';
 const panelPath = '/src/panel/panel.html';
@@ -126,6 +127,16 @@ async function readPlain(settings, text) {
       store.close();
     }
   }, text);
+}
+
+// Synced Tabs › Expand All: opens the section, every device and everything in them, as listed now.
+async function expandSynced(panel) {
+  const header = panel.locator('[data-synced-tabs] .synced-header');
+  await header.waitFor({ timeout: 8000 });
+  await header.click({ button: 'right' });
+  await panel.locator('.context-menu').first().getByRole('button', { name: 'Expand All', exact: true }).click();
+  await panel.waitForFunction(async () =>
+    (await chrome.storage.local.get('syncedExpansion')).syncedExpansion?.section === true);
 }
 
 async function openPanel({ context, origin }) {
@@ -387,6 +398,8 @@ browserTest('SYNC-F01–F05, F07–F16: two Chromium installs share one real syn
         await t.test('SYNC-T01–T11 / SYNC-F07, F08, F14: Synced Tabs, panel deadlines, encrypted cache and folder recovery', async (t) => {
           assert.equal(await settingsAlarm(b.settings), undefined);
           panelB = await openPanel(b);
+          // #331: Synced Tabs and its devices start collapsed, and a collapsed section keeps the five-minute check.
+          await expandSynced(panelB);
           await until(() => settingsAlarm(b.settings), (alarm) => alarm?.periodInMinutes === 1,
             'Visible Synced Tabs did not switch to the one-minute check');
           await panelB.locator('[data-synced-tabs]').waitFor({ timeout: 8000 });
@@ -466,6 +479,7 @@ browserTest('SYNC-F01–F05, F07–F16: two Chromium installs share one real syn
           assert.equal(await panelB.locator('[data-synced-tabs] .row-close').count(), 0);
           assert.equal(await panelB.locator('[data-synced-tabs] [draggable="true"]').count(), 0);
           assert.equal(await panelB.locator('[data-synced-tabs] .active-dot, [data-synced-tabs] .row-hibernated, [data-synced-tabs] .row-unread').count(), 0);
+          await expandAll(panelB); // #331: the local window and Trees start collapsed
           const localTab = panelB.locator('.cards .row-tab').first();
           const remoteTab = panelB.locator('[data-synced-tabs] .row-tab').filter({ hasText: remoteTitle }).first();
           await localTab.click({ modifiers: ['Control'] });
@@ -1148,6 +1162,8 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
     const folderRow = row('folder', group.name);
     const tabRow = (item) => row('tab', item.customName ?? item.title);
     await windowRow.waitFor({ timeout: 8000 });
+    // #331: synced windows, Trees and folders start collapsed.
+    await expandSynced(panel);
 
     await t.test('SYNC-O01: a synced tab opens directly below the active tab, active and read', async () => {
       await tabRow(single).dblclick();
@@ -1315,6 +1331,8 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
       try {
         await panelAction(panelA, 'sync-refresh');
         const otherDevice = panelA.locator('.synced-device-toggle').filter({ hasText: 'Synthetic Sync Device B' });
+        await otherDevice.waitFor({ state: 'attached', timeout: 8000 });
+        await expandSynced(panelA); // #331: Synced Tabs starts collapsed
         await selectMenu(otherDevice, 'Save as Session', panelA);
         await panelA.getByText('Choose a session folder in Settings first.', { exact: true }).waitFor({ timeout: 5000 });
       } finally { await panelA.close(); }
@@ -1437,6 +1455,8 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
           const cardB = panelC.locator('.synced-device')
             .filter({ has: panelC.getByText(upload.info.deviceName, { exact: true }) });
           const row = cardB.locator('.row-tab').filter({ has: panelC.getByText(blockedTab.title, { exact: true }) });
+          await row.waitFor({ state: 'attached', timeout: 8000 });
+          await expandSynced(panelC); // #331: Synced Tabs and its devices start collapsed
           const [page] = await Promise.all([c.context.waitForEvent('page', { timeout: 5000 }), row.dblclick({ timeout: 8000 })]);
           await page.waitForURL((url) => url.href.startsWith(c.origin + '/src/placeholder/placeholder.html?'), { timeout: 5000 });
           await page.getByText(blockedTab.url, { exact: true }).waitFor({ timeout: 5000 });

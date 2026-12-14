@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { reveal } = require('./expansion.cjs');
 const { browserTest, withExtension } = require('./harness.cjs');
 
 const work = 'Synthetic Work Window';
@@ -80,10 +81,12 @@ browserTest('BF5: rename window headers, keep their names in paths and Closed, a
       await panel.locator('.cards .row-title').filter({ hasText: 'bf5-closed-tab' }).waitFor();
       await panel.evaluate((id) => chrome.tabs.remove(id), closed.id);
       await createTab(unreadUrl);
-      await panel.locator('.closed-card .section-title').filter({ hasText: work }).waitFor();
+      // #331: windows, Trees, the Views and Closed start collapsed; open what hides each row.
+      await reveal(panel, panel.locator('.closed-card .section-title').filter({ hasText: work }));
       const path = work + ' › Dynamic'; // AD9: the Default Tree is shown as Dynamic
-      await panel.locator('[data-tab-view="unread"] .row-path').filter({ hasText: path }).first().waitFor();
+      await reveal(panel, panel.locator('[data-tab-view="unread"] .row-path').filter({ hasText: path }));
       const tab = panel.locator('.cards .row-tab').filter({ hasText: 'Synthetic Window Name Result' });
+      await reveal(panel, tab);
       await tab.click({ button: 'right' });
       await menu.getByRole('button', { name: 'Move to Folder', exact: true }).click();
       await panel.locator('.move-picker .section-title').filter({ hasText: work }).waitFor();
@@ -97,7 +100,7 @@ browserTest('BF5: rename window headers, keep their names in paths and Closed, a
 
     await t.test('MW3 / CL2 / CL5: a named window has a dated Closed label and gets its name back on restore', async () => {
       await closeWindow(second.id);
-      await closedLabel(panel, work).waitFor();
+      await reveal(panel, closedLabel(panel, work));
       assert.match(await closedLabel(panel, work).textContent(), /^Synthetic Work Window · closed .+,.+$/u);
       assert.equal(await headers.count(), 0, 'the remaining named window has no header');
       assert.equal(await rename.count(), 0);
@@ -111,7 +114,7 @@ browserTest('BF5: rename window headers, keep their names in paths and Closed, a
       const third = await openWindow('about:blank#bf5-archive');
       await renameByDoubleClick('Window 3', archive);
       await closeWindow(third.id);
-      await closedLabel(panel, archive).waitFor();
+      await reveal(panel, closedLabel(panel, archive));
       await panel.evaluate(async () => {
         const { openSessionStore } = await import('/src/shared/session-store.js');
         const store = await openSessionStore();
@@ -142,10 +145,9 @@ browserTest('BF5: rename window headers, keep their names in paths and Closed, a
       await worker.evaluate(() => {
         chrome.tabs.discard = async (id) => ({ ...await chrome.tabs.get(id), discarded: true });
       });
-      // Session change 5 A (NS5): "Match each saved tab to an open tab by Arbora ID first, then by URL in the
-      // matching window." Both windows match, and "a matched tab already on its page is left alone", so this
-      // panel tab (a normal, saved tab in Chromium) is reused and no new panel page opens. An extra window that
-      // is not in the session shows that the Replace ran: "Close first the open tabs and windows that aren't in the session".
+      // #16: a full session opens with Fresh restore session by default. Every saved window opens first, then
+      // every old normal window closes whole, without reusing its tabs. So the saved panel tab comes back as a
+      // new page, and an extra window that is not in the session closes too.
       const extra = await openWindow('about:blank#bf5-not-in-session');
       await saved.dblclick();
       const confirmation = panel.getByRole('dialog', { name: 'Replace all open windows with ' + sessionName + '?' });
@@ -155,14 +157,16 @@ browserTest('BF5: rename window headers, keep their names in paths and Closed, a
         assert.ok(Date.now() < deadline, 'The Replace should close the window that is not in the session.');
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      const reopened = panel;
-      assert.equal(panel.isClosed(), false, 'the matched panel tab is reused, not reopened');
-      assert.equal(panel.url(), panelUrl);
-      // The reused panel still shows Session Management (a reopened panel started on the Trees view).
-      await panel.getByRole('button', { name: 'Tree Management' }).click();
+      if (!panel.isClosed()) await panel.waitForEvent('close');
+      let reopened;
+      while (!(reopened = context.pages().find((page) => page !== panel && !page.isClosed() && page.url() === panelUrl))) {
+        assert.ok(Date.now() < deadline, 'Fresh restore should reopen the saved panel tab.');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      // A reopened panel starts on the Trees view; its Closed section starts collapsed (#331).
       await header(reopened, work).waitFor();
       await header(reopened, 'Synthetic First Window').waitFor();
-      await closedLabel(reopened, archive).waitFor();
+      await reveal(reopened, closedLabel(reopened, archive));
     });
   });
 });

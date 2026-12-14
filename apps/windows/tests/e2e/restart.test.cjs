@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { arboraWorker, browserTest, extension, extensionHost, isArboraWorker, withProfile } = require('./harness.cjs');
 const { withDeadline } = require('./browser-cleanup.cjs');
+const { reveal } = require('./expansion.cjs');
 
 const panelPath = '/src/panel/panel.html';
 const synthetic = (name) => 'data:text/html,' + encodeURIComponent('<title>Synthetic ' + name + '</title>');
@@ -375,10 +376,14 @@ browserTest('MW-06–MW-08: restart, extension reload, changed session and dated
           return 'Window · closed ' + date.toLocaleDateString() + ', ' +
             date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
         }, group.closedWindow.closedAt);
-        await headings.filter({ hasText: title }).first().waitFor();
+        // #331: the Closed section starts collapsed.
+        await reveal(panel, headings.filter({ hasText: title }));
       }
       assert.equal(await headings.count(), 2);
       await headings.last().dblclick();
+      // #20: reopening 8 or more tabs asks first; this window has more.
+      const reopen = panel.getByRole('dialog').getByRole('button', { name: /^Reopen \d+ Tabs$/ });
+      await reopen.click();
       const id = layout.at(-1).id;
       await eventually(() => state(panel), ({ windows }) => windows.some((window) => window.id === id));
       // LT7: explicitly closing one window while another is open does file a Closed group.

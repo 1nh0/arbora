@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { expandAll, reveal } = require('./expansion.cjs');
 const { arboraWorker, browserTest, extension, extensionHost, isArboraWorker, withProfile } = require('./harness.cjs');
 
 const panelPath = '/src/panel/panel.html';
@@ -102,6 +103,8 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     const root = await panel.locator('.cards .row-tree').getAttribute('data-item-id');
     assert.equal(await panel.locator('[data-tab-view]').count(), 0); // VW-11
     assert.equal(await closed.locator('.count-pill').innerText(), '0');
+    // #331: the window, Trees, Views and Closed start collapsed; these checks start from open sections.
+    await expandAll(panel);
 
     const source = await context.newPage();
     await source.goto(site + '/opener');
@@ -124,7 +127,7 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     const destination = await action(panel, { type: 'new-folder', id: root });
     await action(panel, { type: 'rename', id: destination, name: 'Synthetic Destination' });
     await action(panel, { type: 'drop', ids: [linked], target: destination, position: 'inside' });
-    await row(destination).locator('.triangle').click();
+    // #331: the new folder starts collapsed, so the tab is hidden in the Tree without a click.
     await title(linked).waitFor({ state: 'hidden' });
     await rightClick(title(linked, 'unread'));
     assert.deepEqual(await menu.locator('button').allTextContents(),
@@ -177,6 +180,8 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     await rightClick(title(draggable.id));
     await choose('Close');
     const closedTab = panel.locator(`[data-closed-id="${draggable.id}"]`);
+    // #331: its Closed group and path start collapsed.
+    await reveal(panel, closedTab);
     await closedTab.locator('.row-title').click({ button: 'middle' });
     await row(draggable.id).waitFor();
     await closedTab.waitFor({ state: 'detached' });
@@ -198,8 +203,9 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     const otherWindow = await panel.evaluate((url) => chrome.windows.create({ url, focused: false }), dupPage);
     const second = await modelId(panel, otherWindow.tabs[0].id);
     const slash = await open(dupPage + encodeURIComponent('<p>another address</p>'), otherWindow.id);
-    await row(first.id, 'duplicate').waitFor(); // VW-04
-    await row(second, 'duplicate').waitFor();
+    // #331: each duplicate group starts collapsed.
+    await reveal(panel, row(first.id, 'duplicate')); // VW-04
+    await reveal(panel, row(second, 'duplicate'));
     assert.equal(await row(slash.id, 'duplicate').count(), 0);
     assert.match(await row(second, 'duplicate').locator('.row-path').innerText(), /^Window 2 › /);
     const group = view('duplicate').locator(`.section-subheader:has(+ div > [data-item-id="${first.id}"])`);
@@ -210,7 +216,7 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     await row(first.id, 'duplicate').waitFor();
 
     const extra = await Promise.all(Array.from({ length: 8 }, (_, n) => open(dupPage + '#extra' + n)));
-    await Promise.all(extra.map(({ id }) => row(id, 'duplicate').waitFor()));
+    for (const { id } of extra) await reveal(panel, row(id, 'duplicate'));
     const closedBefore = Number(await closed.locator('.count-pill').innerText());
     const keptTitle = await title(first.id, 'duplicate').textContent();
     await rightClick(title(first.id, 'duplicate'));
@@ -232,12 +238,12 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     const moved = await open(site + '/cross-lens');
     await panel.evaluate(({ id, url }) => chrome.tabs.update(id, { url }), { id: target.native, url: site + '/page?v=6' });
     await panel.evaluate(({ id, url }) => chrome.tabs.update(id, { url }), { id: moved.native, url: site + '/page?v=6#moved' });
-    await row(moved.id, 'duplicate').waitFor();
-    await row(target.id, 'duplicate').waitFor();
+    await reveal(panel, row(moved.id, 'duplicate'));
+    await reveal(panel, row(target.id, 'duplicate'));
     assert.equal(await row(slash.id, 'duplicate').count(), 0, 'same title at another address is not a duplicate');
     // A duplicate of `first` in the other window, for the split-pair checks (#148) below.
     const partner = await open(dupPage + '#partner', otherWindow.id);
-    await row(partner.id, 'duplicate').waitFor();
+    await reveal(panel, row(partner.id, 'duplicate'));
 
     const lens = await open(pageUrl('Synthetic Saved Lens'));
     await panel.evaluate(async (title) => {
@@ -328,8 +334,8 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     await rightClick(closed);
     await choose('Views');
     await checkbox('Other Windows').click();
-    await row(first.id, 'duplicate').waitFor();
-    await row(partner.id, 'duplicate').waitFor();
+    await reveal(panel, row(first.id, 'duplicate'));
+    await reveal(panel, row(partner.id, 'duplicate'));
     await row(remote.id, 'unread').waitFor();
     // UN5: with Other Windows ticked, Show in Tree for another window's tab works without the message.
     await rightClick(title(remote.id, 'unread'));
@@ -389,7 +395,8 @@ browserTest('Windows views through the panel and the shared browser state', asyn
     await rightClick(header('hibernated'));
     await choose('Wake All');
     const wake = panel.getByRole('dialog', { name: 'Wake 25 tabs?' });
-    await wake.getByText('This loads 25 pages at once.').waitFor();
+    // #20: the shared tab confirmation states the action and the count, with Cancel and "Wake 25 Tabs".
+    await wake.waitFor();
     await wake.getByRole('button', { name: 'Wake 25 Tabs' }).click();
     await view('hibernated').waitFor({ state: 'detached' }); // VW-09
     assert.equal(await active(), activeBeforeWake);

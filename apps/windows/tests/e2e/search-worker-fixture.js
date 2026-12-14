@@ -10,6 +10,8 @@ treePanels.pauseBrowserSync();
 function seed(draft) {
   const window = createWindow();
   const tree = createTree('Search Tree');
+  // #331: a new window and Tree start collapsed; this example has them open.
+  window.expanded = tree.expanded = true;
   for (let number = 1; number <= 3; number++) {
     const folder = createFolder('Folder ' + number);
     folder.expanded = number === 1;

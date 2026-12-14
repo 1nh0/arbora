@@ -65,9 +65,13 @@ module.exports = async function panelChecks(t, context, panel, panelPath) {
       (await chrome.storage.local.get('treesExpanded')).treesExpanded === value, expanded);
     await panel.evaluate(() => chrome.tabs.create({ active: false, url: 'data:text/html,<title>Synthetic Trees match</title>' }));
     const tab = body.getByText('Synthetic Trees match', { exact: true });
-    // A fresh heading/tree starts collapsed. Expand deliberately before checking styling and persistence.
+    // A fresh heading/tree starts collapsed, but activating a tab reveals it (NR4), and the harness
+    // brings the panel tab to the front. Start from a stored collapsed heading, then expand
+    // deliberately before checking styling and persistence.
     await heading.waitFor();
-    assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+    await panel.evaluate(() => chrome.storage.local.set({ treesExpanded: false }));
+    await panel.waitForFunction(() =>
+      document.querySelector('.trees-section > .section-header')?.getAttribute('aria-expanded') === 'false');
     await heading.click();
     const firstTriangle = body.locator('.row-tree .triangle').first();
     if (await firstTriangle.getAttribute('aria-expanded') === 'false') await firstTriangle.click();
