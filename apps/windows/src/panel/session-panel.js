@@ -1,3 +1,4 @@
+import { needsConfirmation, readPreferences } from '../shared/settings-preferences.js';
 import { folderUnavailable } from '../shared/session-folder.js';
 import { autoSaveKey, openSessionStore } from '../shared/session-store.js';
 import { bindContextMenu, beginRename, confirmAction, showContextMenu } from './feedback.js';
@@ -126,11 +127,14 @@ export function connectSessionPanel({ request, showMessage, refresh, edit }) {
     confirmingOpen = true;
     try {
       const enabled = (await chrome.storage.local.get(autoSaveKey))[autoSaveKey] !== false;
+      const count = session.info.summary?.tabs ?? 0;
+      const tabCount = session.info.scope !== 'full' && needsConfirmation('restore', count, await readPreferences()) ? count : 0;
+      const safetyNote = enabled ? "What's open now will be saved and can be restored from the Auto Saved files."
+        : "What's open now will be closed and won't be saved, because Auto Save Sessions is off.";
       if (!await confirmAction({
         title: `Replace all open windows with ${displayName(session)}?`, // NS5 wording, without quotation marks
-        text: enabled ? "What's open now will be saved and can be restored from the Auto Saved files."
-          : "What's open now will be closed and won't be saved, because Auto Save Sessions is off.",
-        action: 'Replace', destructive: !enabled,
+        text: tabCount ? `This restores ${tabCount} ${tabCount === 1 ? 'tab' : 'tabs'}. ${safetyNote}` : safetyNote,
+        action: tabCount ? `Replace with ${tabCount} ${tabCount === 1 ? 'Tab' : 'Tabs'}` : 'Replace', destructive: !enabled,
       })) return;
       // Debug timing log (measurement build): start the timer at the user's confirmation.
       void chrome.runtime.sendMessage({ type: 'arbora-timing-start', kind: 'replace', clickedAt: Date.now(),

@@ -212,9 +212,9 @@ function setupLiveControls() {
   });
 }
 
-// Session change 4: Settings > Debug > Restore mode.
-async function setupDebug() {
-  const form = document.querySelector('#debug-form');
+// Settings > Behaviour > Restore mode.
+async function setupRestoreMode() {
+  const form = document.querySelector('#restore-mode-form');
   const mode = await readRestoreMode();
   form.elements.restoreMode.value = mode;
   form.addEventListener('change', ({ target }) => {
@@ -230,7 +230,7 @@ if ((await chrome.windows.getCurrent()).incognito) {
   setupAppearance();
   setupPreferences().catch(() => showError("Arbora couldn't read Settings."));
   setupLiveControls();
-  setupDebug().catch(() => showError("Arbora couldn't read the Debug settings."));
+  setupRestoreMode().catch(() => showError("Arbora couldn't read Restore mode."));
   mountSessionSettings(document.querySelector('#sessions'), showError)
     .then(({ refresh, configuration }) => mountSyncFolderSettings(document.querySelector('#sync'), {
       showError, refreshSessions: refresh, sessionConfiguration: configuration,

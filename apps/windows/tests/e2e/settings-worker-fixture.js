@@ -9,6 +9,8 @@ function seed(draft) {
   const window = createWindow();
   const tree = createTree('Synthetic Tree appearance');
   const folder = createFolder('Synthetic Folder');
+  tree.expanded = true;
+  folder.expanded = true;
   const open = createTab({ title: 'Synthetic Open', url: 'about:blank#open', active: true });
   const unread = createTab({ title: 'Synthetic Unread', url: 'about:blank#unread' });
   window.active = open.id;

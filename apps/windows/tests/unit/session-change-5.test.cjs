@@ -36,12 +36,14 @@ test('NS5: a saved session without browserOrder remains readable', async () => {
   assert.equal(Object.hasOwn(readSessionDocument(document).trees.windows[0], 'browserOrder'), false);
 });
 
-test('Restore experiments: restore mode defaults to “As is”', async () => {
-  const { readRestoreMode } = await import('../../src/shared/debug-settings.js');
+test('Restore mode defaults to Fresh and preserves explicit supported choices', async () => {
+  const { readRestoreMode, restoreModeKey } = await import('../../src/shared/debug-settings.js');
   const previous = globalThis.chrome;
-  globalThis.chrome = { storage: { local: { get: async () => ({}) } } };
+  let stored;
+  globalThis.chrome = { storage: { local: { get: async () => ({ [restoreModeKey]: stored }) } } };
   try {
-    assert.equal(await readRestoreMode(), 'as-is');
+    for (stored of [undefined, 'as-is', 'unknown']) assert.equal(await readRestoreMode(), 'fresh');
+    for (stored of ['fresh', 'demand', 'bulk']) assert.equal(await readRestoreMode(), stored);
   } finally {
     if (previous === undefined) delete globalThis.chrome;
     else globalThis.chrome = previous;

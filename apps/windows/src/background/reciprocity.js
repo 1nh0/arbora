@@ -3,7 +3,7 @@ import { isPanelTab } from './native-tab-filter.js';
 import { measure } from './experiment-timing.js';
 import { placementInventory, checkRestartPlacement } from './restart-placement.js';
 import { activateTab, createFolder, createTab, createWindow, FOLDER_DEPTH_ERROR, MAX_FOLDER_DEPTH, seedLastActive } from '../shared/live-model.js';
-import { closedGroupKeys, closedSources, countClosedItems } from '../shared/closed-history.js';
+import { closedGroupKeys, closedSources, countClosedItems, countTabs } from '../shared/closed-history.js';
 import { needsConfirmation, normalizePreferences, normalizeViewVisibility } from '../shared/settings-preferences.js';
 import { duplicateKey } from '../shared/tab-views.js';
 import { closedSessions } from './closed-sessions.js';
@@ -2559,15 +2559,22 @@ export function startReciprocity(browser, liveState, {
     draft.closed.groups = draft.closed.groups.filter((group) => group.closedWindow || group.items.length);
   }
 
-  async function confirmClosing(type, count, confirmedCount) {
-    const preferences = normalizePreferences(await browser.storage.local.get('closeThreshold'));
+  async function needsTabConfirmation(type, count, confirmedCount) {
+    const preferences = normalizePreferences(await browser.storage.local.get(['closeThreshold', 'confirmTabActions']));
     return needsConfirmation(type, count, preferences) && confirmedCount !== count;
   }
 
-  async function restoreClosed(current, { ids = [], groupKey, targetId, position, active }) {
+  async function restoreClosed(current, { ids = [], groupKey, targetId, position, active, confirmedCount }) {
     const sources = closedSources(current.closed.groups, ids);
     const group = groupKey && closedGroup(current, groupKey);
     if (groupKey ? !group?.closedWindow : !sources.length) throw new Error('These items are no longer in Closed.');
+    const count = targetId ? countTabs(sources.map(({ node }) => node))
+      : current.closed.groups.reduce((total, entry) => {
+        const selected = sources.filter(({ group: owner }) => owner === entry).map(({ node }) => node);
+        if (group !== entry && !selected.length) return total;
+        return total + countTabs(entry.closedWindow ? entry.items : selected);
+      }, 0);
+    if (await needsTabConfirmation('restore-closed', count, confirmedCount)) return { confirmTabs: { action: 'Reopen', count } };
     const priorActive = new Map((await browser.tabs.query({ active: true })).map(({ windowId, id }) => [windowId, id]));
     const priorFocus = focused;
     let failed = false;
@@ -2611,7 +2618,7 @@ export function startReciprocity(browser, liveState, {
     const sources = closedSources(current.closed.groups, ids);
     if (groupKey ? !group?.closedWindow : !sources.length) throw new Error('These items are no longer in Closed.');
     const count = countClosedItems(group ? group.items : sources.map(({ node }) => node));
-    if (await confirmClosing('delete-closed', count, confirmedCount)) return { confirmDelete: count };
+    if (await needsTabConfirmation('delete-closed', count, confirmedCount)) return { confirmDelete: count };
     await change((draft) => {
       if (group) {
         draft.closed.groups.splice(closedGroupKeys(draft.closed.groups).indexOf(groupKey), 1);
@@ -2636,7 +2643,7 @@ export function startReciprocity(browser, liveState, {
       return browser.storage.local.set({ views: { ...views, [key]: value } });
     }
     const current = state.snapshot();
-    if (type === 'restore-closed') return restoreClosed(current, { ids, groupKey, targetId, position, active });
+    if (type === 'restore-closed') return restoreClosed(current, { ids, groupKey, targetId, position, active, confirmedCount });
     if (type === 'delete-closed') return deleteClosed(current, { ids, groupKey, confirmedCount });
     if (type === 'duplicate') return duplicateItems(current, ids ?? [tabId], confirmedCount);
     if (type === 'group-tabs') return groupTabs(current, tabId, ids);
@@ -2649,26 +2656,27 @@ export function startReciprocity(browser, liveState, {
       const folder = findInWindows(current, ids[0])?.node;
       if (folder?.kind !== 'folder') throw new Error('Expected an open folder.');
       const contents = folderContents(folder);
-      if (await confirmClosing(type, contents.total, confirmedCount)) {
+      if (await needsTabConfirmation(type, contents.tabs, confirmedCount)) {
         return { confirmClose: { folder: { name: folder.name }, ...contents } };
       }
       return closeFolderItem(current, ids[0]);
     }
     if (type === 'close-tabs' || type === 'close-other-duplicates') {
-      let targets = ids;
+      let targets = ids, keepTitle;
       if (type === 'close-other-duplicates') {
         // DU5: close only tabs still at the address shown in the duplicate menu.
         const open = snapshot();
         const kept = findInWindows(open, tabId)?.node;
         if (!key || !kept || duplicateKey(kept.url, kept.title) !== key) return;
+        keepTitle = kept.customName ?? (kept.title || kept.url);
         targets = ids.filter((id) => {
           const tab = findInWindows(open, id)?.node;
           return id !== tabId && tab?.kind === 'tab' && duplicateKey(tab.url, tab.title) === key;
         });
       }
       const natives = openTabsOf(current, targets, { onlyTabs: true }).map(({ nativeId }) => nativeId);
-      if (type === 'close-tabs' && natives.length > 1 && await confirmClosing(type, natives.length, confirmedCount)) {
-        return { confirmClose: { tabs: natives.length, total: natives.length } };
+      if (natives.length && await needsTabConfirmation(type, natives.length, confirmedCount)) {
+        return { confirmClose: { tabs: natives.length, total: natives.length, ...(keepTitle !== undefined && { keepTitle }) } };
       }
       return natives.length ? browser.tabs.remove(natives) : undefined;
     }
@@ -2676,8 +2684,11 @@ export function startReciprocity(browser, liveState, {
       // HI3: reload discarded tabs in place. Selecting them would change the active tab and its time.
       const open = snapshot();
       const discarded = ids.filter((id) => (open.tabDisplay[id]?.pending || open.tabDisplay[id]?.discarded) && findInWindows(open, id));
-      const results = await Promise.allSettled(openTabsOf(current, discarded, { onlyTabs: true })
-        .map(async ({ nativeId }) => {
+      const targets = openTabsOf(current, discarded, { onlyTabs: true });
+      if (await needsTabConfirmation(type, targets.length, confirmedCount)) {
+        return { confirmTabs: { action: 'Wake', count: targets.length } };
+      }
+      const results = await Promise.allSettled(targets.map(async ({ nativeId }) => {
           // Session change 2: a pending tab wakes on its saved page, not on the placeholder page.
           const tab = tabs.get(nativeId)?.pending && await browser.tabs.get(nativeId).catch(() => null);
           const page = tab && readPendingUrl(tab.url || tab.pendingUrl);
@@ -2715,8 +2726,10 @@ export function startReciprocity(browser, liveState, {
 
     switch (type) {
       case 'open-private-window':
+        if (await needsTabConfirmation('open', 1, confirmedCount)) return { confirmTabs: { action: 'Open', count: 1 } };
         return openPrivateWindow(match.node.url, browser);
       case 'activate': {
+        if (!probe && await needsTabConfirmation(type, 1, confirmedCount)) return { confirmTabs: { action: 'Activate', count: 1 } };
         if(probe){
           if(probe.id!==measure.id || measure.has('activation_ms') || activationProbe?.run===probe.id)return;
           activationProbe={run:probe.id,start:probe.clickedAt,nativeId};
@@ -2730,12 +2743,14 @@ export function startReciprocity(browser, liveState, {
         return;
       }
       case 'open': {
+        if (await needsTabConfirmation(type, 1, confirmedCount)) return { confirmTabs: { action: 'Open', count: 1 } };
         const tab = await browser.tabs.create({
           windowId, ...(url !== undefined && { url }), ...(active !== undefined && { active }),
         });
         return addTab(tab, { after: tabId, parentId });
       }
       case 'close':
+        if (await needsTabConfirmation('close-tabs', 1, confirmedCount)) return { confirmClose: { tabs: 1, total: 1 } };
         return browser.tabs.remove(nativeId);
       case 'rename':
         if (typeof name !== 'string') throw new TypeError('Expected a tab name.');

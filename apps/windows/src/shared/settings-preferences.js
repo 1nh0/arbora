@@ -28,7 +28,8 @@ const definitions = {
   arboraCustomFolderIcons: [false, oneOf(true, false)],
   activeDot: ['always', oneOf('always', 'collapsed')],
   middleClick: ['close', oneOf('close', 'hibernate', 'duplicate', 'reload', 'nothing')],
-  closeThreshold: [8, integer(0)],
+  confirmTabActions: [true, oneOf(true, false)],
+  closeThreshold: [8, integer(1)],
   duplicateThreshold: [10, integer(0)],
   inactiveDays: [7, integer(1, 365)],
   unreadInTrees: [true, (value) => typeof value === 'boolean'],
@@ -108,10 +109,13 @@ export function applyLookPreferences(root, values) {
 
 const sharedThresholdActions = new Set([
   'close-folder', 'close-tabs', 'delete-closed', 'wake-all', 'wake-tabs', 'close-other-duplicates',
+  'activate', 'open', 'restore-closed', 'restore',
 ]);
 
 export function needsConfirmation(action, count, preferences) {
   if (action === 'duplicate') return count > preferences.duplicateThreshold;
-  if (sharedThresholdActions.has(action)) return count > preferences.closeThreshold;
+  if (sharedThresholdActions.has(action)) {
+    return preferences.confirmTabActions !== false && count >= preferences.closeThreshold;
+  }
   throw new TypeError('Unknown confirmation action.');
 }

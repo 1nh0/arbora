@@ -6,7 +6,7 @@ import {
 } from '../shared/session-edit.js';
 import { openSessionStore } from '../shared/session-store.js';
 import { editFolderMenu, editTabMenu, editWindowMenu } from './context-menus.js';
-import { beginRename, chooseAction, copyText, showContextMenu } from './feedback.js';
+import { beginRename, chooseAction, confirmTabAction, copyText, showContextMenu } from './feedback.js';
 import { presentLiveState } from './live-layout.js';
 import { openPrivateWindow } from '../shared/private-window.js';
 import { openMovePicker } from './move-picker.js';
@@ -192,6 +192,7 @@ export function connectSessionEditor({ request, claimEdit, showMessage, openSess
 
   async function openLink(url, active) {
     try {
+      if (!await confirmTabAction('Open', 1)) return;
       const windowId = await ownWindow;
       await chrome.tabs.create({ ...(windowId !== undefined && { windowId }), url, active });
     } catch {

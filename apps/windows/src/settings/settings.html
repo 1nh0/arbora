@@ -123,9 +123,22 @@
               </select>
             </div>
             <div class="setting">
-              <label for="close-threshold">Confirm when closing or deleting more than N items</label>
-              <input id="close-threshold" data-preference="closeThreshold" type="number" min="0" value="8" required>
+              <label class="control"><input type="checkbox" data-preference="confirmTabActions" checked> Confirm tab actions</label>
+              <label class="control" for="close-threshold">Confirm at this many tabs or more
+                <input id="close-threshold" data-preference="closeThreshold" type="number" min="1" value="8" required>
+              </label>
             </div>
+            <form id="restore-mode-form">
+              <fieldset class="setting">
+                <legend>Restore mode</legend>
+                <label><input type="radio" name="restoreMode" value="fresh" checked aria-describedby="restore-fresh-hint"> Fresh restore session</label>
+                <p class="hint" id="restore-fresh-hint">Fresh restore applies to full sessions only. It opens every saved window first, then closes all old windows whole, without checking or keeping their tabs. Private windows stay open. Auto Save Sessions still applies.</p>
+                <label><input type="radio" name="restoreMode" value="demand" aria-describedby="restore-demand-hint"> On-demand tabs</label>
+                <p class="hint" id="restore-demand-hint">On-demand applies to full sessions only. It keeps matching tabs that are already open and closes the others. Missing web pages are added as placeholders that load only when you select them. Private windows stay open. Auto Save Sessions still applies.</p>
+                <label><input type="radio" name="restoreMode" value="bulk" aria-describedby="restore-bulk-hint"> Bulk window creation</label>
+                <p class="hint" id="restore-bulk-hint">Bulk window creation applies to full sessions only. It works like On-demand tabs, but creates each new window together with its placeholders in one step, then checks the tab order. Private windows stay open. Auto Save Sessions still applies.</p>
+              </fieldset>
+            </form>
             <div class="setting">
               <label for="duplicate-threshold">Confirm when duplicating more than N tabs</label>
               <input id="duplicate-threshold" data-preference="duplicateThreshold" type="number" min="0" value="10" required>
@@ -170,14 +183,6 @@
           <section id="sync" role="tabpanel" aria-labelledby="sync-tab" hidden></section>
           <section id="debug" role="tabpanel" aria-labelledby="debug-tab" hidden>
             <form id="debug-form">
-              <fieldset class="setting">
-                <legend>Restore mode</legend>
-                <label><input type="radio" name="restoreMode" value="as-is" checked> As is</label>
-                <label><input type="radio" name="restoreMode" value="fresh"> Fresh restore session</label>
-                <label><input type="radio" name="restoreMode" value="demand"> On-demand tabs</label>
-                <label><input type="radio" name="restoreMode" value="bulk"> Bulk window creation</label>
-                <p class="hint">Fresh restore applies to full sessions only. It opens every saved window first, then closes all old windows whole, without checking or keeping their tabs. Private windows stay open. Auto Save Sessions still applies.</p>
-              </fieldset>
             <label>Fixture label <input id="change4-fixture" maxlength="40" placeholder="181-tabs"></label>
             <label>Browser start <select id="change4-profile"><option>warm</option><option>cold</option></select></label>
             <label>Vivaldi lazy loading <select id="change4-lazy_load"><option>unknown</option><option>on</option><option>off</option></select></label>

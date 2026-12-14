@@ -49,6 +49,24 @@
      void chrome.storage.local.set({[newTabKey]: newTabOpens.value === 'active' ? 'active' : 'background'}).catch(() => {});
    });
  }
+ const confirmActions = document.getElementById('confirmTabActions');
+ const confirmThreshold = document.getElementById('tabConfirmationThreshold');
+ const confirmationKey = 'arboraAndroidTabConfirmation';
+ const updateConfirmation = value => {
+   confirmActions.checked = value?.enabled !== false;
+   confirmThreshold.value = Number.isSafeInteger(value?.threshold) && value.threshold >= 1 ? value.threshold : 8;
+ };
+ chrome.storage.local.get(confirmationKey).then(values => updateConfirmation(values[confirmationKey])).catch(() => {});
+ for (const control of [confirmActions, confirmThreshold]) {
+   control.addEventListener('change', () => {
+     if (!confirmThreshold.reportValidity()) return;
+     void chrome.storage.local.set({[confirmationKey]: {enabled: confirmActions.checked, threshold: confirmThreshold.valueAsNumber}}).catch(() => {});
+   });
+ }
+ chrome.storage.onChanged?.addListener((changes, area) => {
+   if (area === 'local' && changes[confirmationKey]) updateConfirmation(changes[confirmationKey].newValue);
+ });
+
  // Closed history display only; retention and portable session are not changed.
  const closedShown = document.getElementById('closedTabsShown');
  const closedKey = 'arboraAndroidClosedTabsShownV1';

@@ -165,7 +165,7 @@ async function manageStandardSession(action, nativeWindowId, reciprocity) {
           throw new Error(`Arbora couldn't save what's open, so the session wasn't opened: ${error.message}`, { cause: error });
         }
       }
-      // Session change 4: Fresh restore (Settings > Debug) applies to full sessions only.
+      // Session change 4: Fresh restore (Settings > Behaviour) applies to full sessions only.
       const fresh = document.info.scope === 'full' && await readRestoreMode() === 'fresh';
       timing.mark('replace: restore mode', { mode: fresh ? 'fresh' : 'as-is', scope: document.info.scope });
       return { state: replacement, modified: document.info.modified, sourceIds, fresh };

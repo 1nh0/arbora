@@ -12,3 +12,17 @@ test('saved-open UI and worker use the same Android policy, extending only suppo
     if(!/^(chrome|vivaldi):/.test(String(url)) && !context.AndroidSessionRuntime.isSpeedDialUrl(url)) assert.equal(core.restorationEligibility(url).eligible,allowed,url);
   }
 });
+
+test('Android tab confirmation triggers at the saved threshold and can be switched off', async () => {
+  let confirmation;
+  context.chrome = {storage:{local:{get:async key => ({[key]:confirmation})}}};
+  const needsConfirmation = context.ManagerTreeUI.needsTabConfirmation;
+  assert.equal(await needsConfirmation(7),false);
+  assert.equal(await needsConfirmation(8),true);
+  confirmation = {enabled:true,threshold:1};
+  assert.equal(await needsConfirmation(1),true);
+  confirmation = {enabled:false,threshold:1};
+  assert.equal(await needsConfirmation(100),false);
+  confirmation = {enabled:true,threshold:0};
+  assert.equal(await needsConfirmation(1),false);
+});

@@ -34,15 +34,21 @@ test('Settings preferences preserve separate theme colours and normalize invalid
   assert.equal(values.activeDot, 'collapsed');
 });
 
-test('ST-06 policy: the shared threshold covers closing, deleting, waking and closing other duplicates', async () => {
+test('ST-06 policy: shared tab confirmation is inclusive, configurable and independent of duplication', async () => {
   const { normalizePreferences, needsConfirmation } = await import('../../src/shared/settings-preferences.js');
-  const values = normalizePreferences({ closeThreshold: 3, duplicateThreshold: 10 });
-  for (const action of ['close-folder', 'close-tabs', 'delete-closed', 'wake-all', 'wake-tabs', 'close-other-duplicates']) {
-    assert.equal(needsConfirmation(action, 3, values), false, action);
-    assert.equal(needsConfirmation(action, 4, values), true, action);
+  const defaults = normalizePreferences();
+  const disabled = normalizePreferences({ confirmTabActions: false, closeThreshold: 1 });
+  const everyTab = normalizePreferences({ closeThreshold: 1 });
+  assert.equal(normalizePreferences({ closeThreshold: 0 }).closeThreshold, 8);
+  for (const action of ['close-folder', 'close-tabs', 'delete-closed', 'wake-all', 'wake-tabs',
+    'close-other-duplicates', 'activate', 'open', 'restore-closed', 'restore']) {
+    assert.equal(needsConfirmation(action, 7, defaults), false, action);
+    assert.equal(needsConfirmation(action, 8, defaults), true, action);
+    assert.equal(needsConfirmation(action, 50, disabled), false, action);
+    assert.equal(needsConfirmation(action, 1, everyTab), true, action);
   }
-  assert.equal(needsConfirmation('duplicate', 4, values), false);
-  assert.equal(needsConfirmation('duplicate', 11, values), true);
+  assert.equal(needsConfirmation('duplicate', 10, disabled), false);
+  assert.equal(needsConfirmation('duplicate', 11, disabled), true);
 });
 
 test('Tree icon uploads accept PNG, SVG and ICO up to 256 KiB', async () => {

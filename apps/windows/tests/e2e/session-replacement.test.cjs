@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { browserTest, isArboraWorker, withExtension } = require('./harness.cjs');
+const { arboraWorker, browserTest, withExtension } = require('./harness.cjs');
 
 const passphrase = 'Synthetic replacement passphrase';
 const panelPath = '/src/panel/panel.html';
@@ -154,7 +154,7 @@ browserTest('SM-06, SM-07, SM-08 and LT8: replace all regular windows without qu
       }
     });
 
-    await t.test('SM-06 / LT8: confirm, save, create bridge, close old windows, load hibernated tabs, close bridge', async () => {
+    await t.test('Fresh default: confirm, save, open saved windows, close old windows, and load hibernated tabs', async () => {
       await sessionRow('Synthetic Replacement').dblclick();
       const dialog = confirm();
       await dialog.getByText(/will be saved and can be restored/).waitFor();
@@ -162,25 +162,20 @@ browserTest('SM-06, SM-07, SM-08 and LT8: replace all regular windows without qu
       const closed = panel.waitForEvent('close', { timeout: 12_000 });
       await dialog.getByRole('button', { name: 'Replace' }).click({ noWaitAfter: true });
       await closed;
-      worker = context.serviceWorkers().find(isArboraWorker) ?? worker;
-      // Section A: "if no open window matches, a temporary blank window keeps Vivaldi open". No open window holds a
-      // saved tab here, so the old windows close, the two saved windows open and the temporary window goes last.
+      // The CDP fallback attaches through a tab that Replace just closed.
+      worker = await arboraWorker(context);
+      // The new default opens both saved windows before closing either old window.
       const restored = await until(browserWindows, (windows) => windows.length === 2 && windows.every(({ id, tabs }) =>
         !old.includes(id) && tabs.length === 2),
-      'Both replacement windows should have two native tabs and the temporary window should be gone.');
+      'Both replacement windows should have two native tabs and the old windows should be gone.');
       const state = await until(live, (state) => state?.closed.groups[0]?.items[0]?.url === 'about:blank#original-closed',
         'The saved Closed section should replace the live Closed section.');
-      await until(() => worker.evaluate(() => self.replacementTrace), (trace) =>
-        trace.at(-1)?.[0] === 'remove' && trace.at(-1)[1] === trace[0][1], 'The bridge must close after loading.');
-      const trace = await worker.evaluate(() => self.replacementTrace);
-      const [bridgeAction, bridgeId] = trace[0];
-      assert.equal(bridgeAction, 'create');
-      const startLoad = trace.findIndex(([kind, id]) => kind === 'create' && id !== bridgeId);
-      for (const id of old) {
-        const removed = trace.findIndex(([kind, nativeId]) => kind === 'remove' && nativeId === id);
-        assert.ok(removed > 0 && removed < startLoad);
-      }
-      assert.deepEqual(trace.at(-1), ['remove', bridgeId]);
+      const trace = await until(() => worker.evaluate(() => self.replacementTrace),
+        (events) => old.every((id) => events.some(([kind, nativeId]) => kind === 'remove' && nativeId === id)),
+        'Both old windows should be closed.');
+      const beforeClose = trace.slice(0, trace.findIndex(([kind]) => kind === 'remove'));
+      assert.deepEqual(beforeClose.map(([kind, id]) => { assert.equal(kind, 'create'); return id; }).sort(),
+        restored.map(({ id }) => id).sort(), 'Both saved windows open before any old window closes, with no bridge.');
       restored.sort((a, b) => nativeUrl(a.tabs[0]).localeCompare(nativeUrl(b.tabs[0])));
       // Section B: "each pending tab loads its page, is hibernated once Vivaldi records it"; section A: "then
       // checked, with one retry". Wait (bounded) for both background web tabs to be hibernated by registering.
@@ -212,7 +207,7 @@ browserTest('SM-06, SM-07, SM-08 and LT8: replace all regular windows without qu
       assert.equal(state.windows[0].trees[0].children[0].customName, 'Synthetic Alias 1');
       assert.deepEqual(state.windows[1].trees[0].children.map(({ url }) => url), [webUrl('first-2'), 'about:blank#next-2']);
       assert.equal(state.windows[1].active, state.windows[1].trees[0].children[1].id);
-      t.diagnostic(`LT8 in ${browser}: bridge created before all old windows closed, two saved windows loaded, then bridge closed.`);
+      t.diagnostic(`LT8 in ${browser}: both saved windows opened before the old windows closed.`);
       panel = await openPanel(restored[0].id);
       const auto = await readFolderAutos();
       assert.equal(auto.length, fixture.counts + 1);
@@ -235,6 +230,7 @@ browserTest('SM-06, SM-07, SM-08 and LT8: replace all regular windows without qu
       const closed = panel.waitForEvent('close', { timeout: 12_000 });
       await replace.click({ noWaitAfter: true });
       await closed;
+      worker = await arboraWorker(context);
       const [window] = await until(browserWindows, (windows) => windows.length === 1 &&
         !before.some(({ id }) => id === windows[0].id) && nativeUrl(windows[0].tabs[0]) === 'about:blank#tree-only',
       'A Tree session must replace the previous two windows with one.');
@@ -258,6 +254,7 @@ browserTest('SM-06, SM-07, SM-08 and LT8: replace all regular windows without qu
       const closed = panel.waitForEvent('close', { timeout: 12_000 });
       await confirm('Synthetic Slow').getByRole('button', { name: 'Replace' }).click({ noWaitAfter: true });
       await closed;
+      worker = await arboraWorker(context);
       const [window] = await until(browserWindows, (windows) => windows.length === 1 && windows[0].tabs.length === 2 &&
         nativeUrl(windows[0].tabs[1]) === slowUrl, 'The slow session should open one window with two tabs.', 30_000);
       const slow = window.tabs[1];
