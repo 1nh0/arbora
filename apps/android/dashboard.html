@@ -1,0 +1,232 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Arbora · Android</title>
+<link rel="stylesheet" href="dashboard.css">
+<link rel="stylesheet" href="sync.css">
+<script src="release-notices.js" defer></script>
+</head><body>
+<header class="topbar"><div class="brand"><img src="icons/icon32.png" width="25" height="25" alt=""><div><strong>Arbora</strong><small id="managerVersion">Tab and session manager for Android</small></div></div>
+ <div class="toolbar"><button id="managerNewFolder" type="button" title="New Tree" aria-label="New Tree">＋</button><button id="managerReload" type="button" title="Refresh" aria-label="Refresh">⟳</button><button id="managerOpenTab" type="button" title="Open in new tab" aria-label="Open in new tab">↗</button><button type="button" data-view="sync" id="syncOpen" title="Synced tabs" aria-label="Synced tabs">☁</button><button type="button" data-view="settings" title="Settings" aria-label="Settings">⚙</button><button id="managerTools" type="button" title="Tools" aria-label="Tools">⋯</button></div></header>
+<section id="logicalManager" class="view" aria-label="Logical Tab Tree folders">
+ <div class="searchbar"><span aria-hidden="true">⌕</span><input id="managerSearch" type="search" placeholder="Search tabs and Trees" spellcheck="false" autocomplete="off" aria-label="Search tabs and Trees"><button id="managerClearSearch" type="button" title="Clear search">×</button></div>
+ <div class="statusline"><span id="managerCounts">Loading…</span><span id="scanStatus">Preparing</span></div>
+ <div id="managerStatus" class="notice" role="status" aria-live="polite"></div>
+<div class="notice" data-release-notice hidden>
+      <span role="status"></span>
+      <a target="_blank" rel="noopener noreferrer">View release</a>
+      <button type="button" aria-label="Dismiss release notice">×</button>
+    </div>
+ <div id="managerWarnings" class="warnings"></div>
+ <div id="syncLostNotice" class="notice sync-lost hidden" role="alert"><span>Arbora lost access to the sync folder, so syncing is paused.</span> <button id="syncLostFix" type="button">Fix</button><button id="syncLostClose" type="button" class="close" aria-label="Dismiss this message">×</button></div>
+ <main id="managerTree" class="manager-tree" role="tree" aria-label="Logical folder hierarchy"></main>
+ <footer id="managerSelectionBar" class="foot selection-hint" aria-label="Selected tab actions">
+  <span id="managerSelectedCount">Tap to activate · Long-press to select</span>
+  <select id="managerTargetFolder" aria-label="Destination logical folder"></select>
+  <button id="managerMoveSelected" type="button">Move selected</button>
+  <button id="managerUnassignSelected" type="button">Move to Dynamic</button>
+  <button id="managerCloseSelected" type="button">Close</button>
+  <button id="managerCancelSelection" type="button">Cancel</button>
+  <button id="managerSelect" type="button" aria-pressed="false">Select tabs</button>
+ </footer>
+</section>
+<section id="settingsPanel" class="view hidden" aria-label="Settings"><div class="page">
+ <button type="button" class="back" data-view="tree">‹ Back to Trees</button>
+ <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
+  <button type="button" role="tab" data-settings-tab="status" aria-selected="true">Status</button>
+  <button type="button" role="tab" data-settings-tab="appearance" aria-selected="false">Appearance</button>
+  <button type="button" role="tab" data-settings-tab="behavior" aria-selected="false">Behavior</button>
+  <button type="button" role="tab" data-settings-tab="sync" aria-selected="false">Sync</button>
+  <button type="button" role="tab" data-settings-tab="storage" aria-selected="false">Storage &amp; backup</button>
+  <button type="button" role="tab" data-settings-tab="diagnostics" aria-selected="false">Diagnostics</button>
+ </nav>
+ <section class="setting-card" data-settings-section="status" role="tabpanel" aria-label="Status"><h2>Status</h2>
+  <h3>Browser tabs</h3>
+  <p id="managerCoverage" role="status" aria-live="polite">Reading local folder state…</p>
+  <section class="setting" data-release-settings hidden>
+              <h2>Release notifications</h2>
+              <label>Check interval in hours (0 = off)
+                <input type="number" min="0" max="8760" step="1" value="0" required>
+              </label>
+              <button type="button">Check now</button>
+              <p role="status"></p>
+            </section>
+  <h3>Open all</h3>
+  <div id="openAllStatus" class="open-all-status"><p class="muted">No saved tabs are being opened.</p></div>
+ </section>
+ <section class="setting-card hidden" data-settings-section="appearance" role="tabpanel"><h2>Appearance</h2>
+  <fieldset class="mode-fieldset"><legend>Toolbar opening mode</legend>
+   <label><input type="radio" name="dashboardOpeningMode" value="tab"> <span><strong>Full Dashboard (browser tab)</strong><small>Click the extension icon to open or focus this full dashboard in a Vivaldi tab.</small></span></label>
+   <label><input type="radio" name="dashboardOpeningMode" value="popup"> <span><strong>Quick Tab Manager (popup)</strong><small>Click the extension icon to open the lightweight Quick Manager immediately.</small></span></label>
+  </fieldset>
+  <p id="managerModeStatus" role="status" aria-live="polite">Reading saved opening preference…</p>
+  <label class="font-size-field">Text size
+   <select id="appearanceFontSize" aria-describedby="appearanceFontSizeNote">
+    <option value="11">11 px</option><option value="12">12 px</option><option value="13">13 px</option><option value="14">14 px</option>
+    <option value="15">15 px</option><option value="16">16 px (default)</option><option value="17">17 px</option><option value="18">18 px</option>
+    <option value="19">19 px</option><option value="20">20 px</option><option value="22">22 px</option><option value="24">24 px</option>
+   </select></label>
+  <p id="appearanceFontSizeNote">Text size for the whole extension: Trees, Synced tabs, Settings and the Quick Manager.</p>
+  <p><label><input type="checkbox" data-folder-icon-pref="arboraFolderFavicons"> Use tab favicons for folders</label></p>
+  <p><label><input type="checkbox" data-folder-icon-pref="arboraCustomFolderIcons"> Allow custom folder icons</label></p>
+  <label class="font-size-field">Result box: close messages after
+   <select id="appearanceResultClose" aria-describedby="appearanceResultCloseNote">
+    <option value="0">Never</option><option value="2">2 seconds</option><option value="3">3 seconds (default)</option><option value="5">5 seconds</option>
+    <option value="8">8 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option>
+   </select></label>
+  <p id="appearanceResultCloseNote">Confirmations above the Tree (Saved, Closed N tabs, Woke N tabs, URL copied…) and the Open all bar after it reaches 100% close by themselves. Errors, warnings and the sync folder message stay until you tap ×.</p>
+  <label><input id="treeNameBoldDefault" type="checkbox" disabled> Bold tree names by default</label>
+  <p>Quick Manager and Full Dashboard share one logical Tree. The popup has quick folder and tab actions; files, settings, diagnostics and recovery are here in the full tab.</p>
+ </section>
+ <section class="setting-card hidden" data-settings-section="behavior" role="tabpanel"><h2>Behavior</h2>
+  <label class="font-size-field">Single-tap action
+   <select id="singleTapAction"><option value="open">Open tab</option><option value="select">Select tab</option></select>
+  </label>
+  <label class="font-size-field">New Tab opens
+   <select id="newTabOpens" aria-describedby="newTabOpensNote"><option value="background">Background (default)</option><option value="active">Active</option></select>
+  </label>
+  <p id="newTabOpensNote">Active switches you away from Arbora to the new page. Background keeps you in Arbora.</p>
+  <label class="font-size-field">Closed tabs to display
+   <select id="closedTabsShown" aria-describedby="closedTabsShownWarning">
+    <option value="100">100</option><option value="200" selected>200 (default)</option><option value="300">300</option><option value="400">400</option><option value="all">All (performance warning)</option>
+   </select>
+  </label>
+  <p id="closedTabsShownWarning" class="notice">Warning: displaying all closed tabs with a large history can slow the phone, freeze Vivaldi, or make Arbora stop responding. This setting only changes what is displayed; no tabs are deleted.</p>
+ </section>
+ <section class="setting-card" id="syncSetup" data-settings-section="sync" role="tabpanel" aria-label="Sync this phone"><h2>Sync</h2>
+  <p id="syncState" role="status" aria-live="polite">Reading sync state…</p>
+  <p id="syncWarning" class="sync-warning hidden" role="alert"></p>
+  <div id="syncConnect" class="hidden">
+   <p id="syncNotice"></p>
+   <label class="sync-field">Name of this phone <input id="syncDeviceName" maxlength="30" autocomplete="off" spellcheck="false"></label>
+   <button id="syncChoose" type="button">Choose sync folder</button>
+  </div>
+  <form id="syncPassphraseForm" class="hidden" autocomplete="off">
+   <p id="syncPassphraseText"></p>
+   <label class="sync-field">Passphrase <input id="syncPassphrase" type="password" autocomplete="off" spellcheck="false"></label>
+   <label class="sync-field" id="syncRepeatLabel">Repeat passphrase <input id="syncRepeat" type="password" autocomplete="off" spellcheck="false"></label>
+   <p id="syncPassphraseNote" class="muted"></p>
+   <button id="syncPassphraseSubmit" type="submit">Continue</button> <button id="syncPassphraseCancel" type="button" class="secondary">Cancel</button>
+  </form>
+  <div id="syncConnected" class="hidden">
+   <p id="syncDetails"></p>
+   <button id="syncReconnect" type="button" class="hidden">Choose sync folder again</button>
+   <p id="syncMessage" class="notice hidden"></p>
+   <label class="sync-field">Name of this phone <input id="syncName" maxlength="30" autocomplete="off" spellcheck="false"></label>
+   <button id="syncRename" type="button" class="secondary">Save name</button>
+   <button id="syncRefresh" type="button">Refresh now</button>
+   <label class="sync-field sync-inline"><input id="syncRemoveOwn" type="checkbox" checked> Also remove this phone's tabs from the sync folder</label>
+   <button id="syncDisconnect" type="button" class="secondary">Disconnect</button>
+  </div>
+  <fieldset class="mode-fieldset" id="syncSourceChoice"><legend>What this phone syncs</legend>
+   <label><input type="radio" name="syncSource" value="stacks"> <span><strong>Native stacks</strong><small>Your open tabs, grouped by Vivaldi's stacks (default).</small></span></label>
+   <label><input type="radio" name="syncSource" value="trees"> <span><strong>My trees</strong><small>Your Arbora Trees, folders and tabs, including Dynamic. Native stacks aren't uploaded.</small></span></label>
+  </fieldset>
+  <p id="syncSourceStatus" class="muted" role="status" aria-live="polite"></p>
+  <p id="syncError" class="sync-warning hidden" role="alert"></p>
+ </section>
+ <section id="arboraSessionFiles" class="setting-card" data-settings-section="storage" role="tabpanel" aria-label="Arbora session files"><h2>Storage &amp; backup</h2>
+  <p>Export or open a portable Arbora session. Files include full URLs, titles and Closed Tabs history; keep them private.</p>
+  <p role="status" id="arboraFilesStatus" aria-live="polite"></p>
+  <div id="arboraFilesActions"></div>
+  <p>Automatic external backup is unavailable on this Android preview. Use manual export to save an external copy.</p>
+ </section>
+ <section class="setting-card" data-settings-section="diagnostics" role="tabpanel" aria-label="Diagnostics"><h2>Diagnostics</h2>
+  <p class="diag-switch"><label><input id="diagOn" type="checkbox" role="switch" checked> <strong id="diagOnLabel">Enabled</strong></label></p>
+  <p>Export journal and logs</p>
+  <label class="sync-field">Include in export
+   <select id="journalHistoryMode">
+    <option value="all" selected>Current entries + all saved log files</option>
+    <option value="latest">Current entries + latest saved log files</option>
+   </select>
+  </label>
+  <label class="sync-field">Number of latest files (0 = current only)
+   <input id="journalHistoryCount" type="number" min="0" step="1" value="10" inputmode="numeric" disabled>
+  </label>
+  <p class="muted">Current entries include queued files waiting to be written. The limit is across journal and debug files from this phone only.</p>
+  <p><button id="journalExport" type="button">Export file</button> <span id="journalExportStatus" class="muted" role="status" aria-live="polite"></span></p>
+  <p class="muted">When disabled, Arbora records nothing: no tab journal, no debug log, no health or problem checks and no log files. Logs already saved are kept.</p>
+ </section>
+ <div id="diagContent" data-settings-section="diagnostics">
+ <section class="setting-card" role="tabpanel" aria-label="Tab journal"><h2>Tab journal</h2>
+  <p>Records every tab and window event from Vivaldi and what Arbora decided about it (added to Dynamic, relinked, kept waiting, moved to Closed or ignored, and why), where each saved tab came from, health checks every 15 minutes and problem checks after every Tree change. Use it to find where duplicate or "not open" tabs come from: add a mark, do the steps, take a snapshot, then export.</p>
+  <p><label class="sync-field">Detail <select id="diagLevel">
+   <option value="normal">Normal (default)</option>
+   <option value="detailed">Detailed (also tab switches, taps, messages)</option>
+  </select></label></p>
+  <p><label class="sync-field">Addresses in the journal <select id="journalUrls">
+   <option value="site">Site + fingerprint (default; pages aren't stored)</option>
+   <option value="full">Full addresses and titles (the logs are browsing history)</option>
+  </select></label></p>
+  <p class="muted">The address setting applies to new entries and snapshots. Exports can include folder names and full addresses or titles previously recorded.</p>
+  <p id="diagFolderStatus" class="muted" role="status" aria-live="polite"></p>
+  <p class="muted">Logs are written in files of 300 entries to the "Arbora logs" folder inside your sync folder (not encrypted) and kept for 30 days. While the folder can't be reached, they wait in Arbora.</p>
+  <p><label class="sync-field">Mark <input id="journalMarkText" maxlength="200" autocomplete="off" placeholder="e.g. opening a Flipboard article"></label></p>
+  <p><button id="journalMark" type="button">Add mark</button> <button id="journalTakeSnapshot" type="button">Snapshot</button> <button id="journalWriteNow" type="button" class="secondary">Write files now</button></p>
+  <p><button id="journalShare" type="button">Share</button> <button id="journalCopy" type="button">Copy</button> <button id="journalClear" type="button" class="secondary">Clear logs</button></p>
+  <span id="journalStatus" class="muted" role="status" aria-live="polite"></span>
+  <pre id="journalSnapshot" class="debug-log" aria-live="polite"></pre>
+  <pre id="journalLog" class="debug-log">The tab journal is empty.</pre>
+ </section>
+ <section class="setting-card" role="tabpanel" aria-label="Debug log"><h2>Debug log</h2><p>Sync, folder, restore, Tree actions, health and timing steps, newest first (the last 300 are shown; Export has them all). No URLs, titles or passphrases.</p><button id="debugRefresh" type="button">Refresh</button> <button id="debugCopy" type="button">Copy</button> <button id="debugClear" type="button" class="secondary">Clear</button> <span id="debugStatus" class="muted" role="status"></span><pre id="debugLog" class="debug-log">The debug log is empty.</pre></section>
+ <section class="setting-card" role="tabpanel" aria-label="Saved diagnostic logs">
+  <h2>Saved diagnostic logs</h2>
+  <p>Journal and debug files in the shared Arbora logs folder, including other devices.</p>
+  <p id="diagFilesTotalCount" role="status" aria-live="polite">Counting saved log files…</p>
+  <button id="diagFilesRefresh" type="button">Refresh files</button>
+  <div class="diag-files-toolbar">
+    <label><input id="diagFilesSelectAll" type="checkbox" disabled> Select all</label>
+    <span id="diagFilesSelectedCount" role="status" aria-live="polite">0 selected</span>
+    <button id="diagFilesDownloadSelected" type="button" disabled>Download selected</button>
+    <button id="diagFilesDeleteSelected" type="button" disabled>Delete selected</button>
+  </div>
+  <p id="diagFilesStatus" class="muted" role="status" aria-live="polite"></p>
+  <div id="diagFilesList"></div>
+ </section>
+ </div>
+ <p class="muted">Arbora for Android · No network · Sync through a folder you choose · Native stacks unchanged by folder actions</p>
+</div></section>
+<section id="inventory" class="view hidden" aria-label="Native stacks"><div class="page">
+ <button type="button" class="back" data-view="tree">‹ Back to Trees</button>
+ <section id="managerNativeCopy" class="setting-card" aria-label="Native stacks (read-only)"><h2>Native stacks (read-only)</h2>
+  <p>Vivaldi's native stacks are shown for reference only. The Tree never moves, groups or converts them.</p>
+  <div id="managerNativeCopyList"></div></section>
+</div></section>
+<section id="syncPanel" class="view hidden" aria-label="Synced tabs"><div class="page">
+ <button type="button" class="back" data-view="tree">‹ Back to Trees</button>
+ <section class="setting-card" id="syncedTabs" aria-label="Synced tabs"><h2>Synced tabs</h2>
+  <p class="muted">Tabs from your other devices. Tap a tab to open it here. Nothing is closed or changed on the other device.</p>
+  <p id="syncedStatus" class="muted" role="status" aria-live="polite"></p>
+  <p id="restoreStatus" role="status" aria-live="polite"></p>
+  <button type="button" id="restoreRetry" hidden>Retry closing old tabs</button>
+  <dialog id="syncRestoreDialog" aria-labelledby="restoreTitle">
+    <h3 id="restoreTitle">Restore to My Trees</h3>
+    <p id="restoreSource"></p>
+    <div>
+      <label>Restore mode <select id="restoreMode">
+        <option value="add">Add to current session</option>
+        <option value="replace">Replace current session</option>
+      </select></label>
+      <p id="restoreFeedback" role="status" aria-live="polite"></p>
+      <button id="restoreCancel" type="button">Cancel</button>
+      <button id="restoreApply" type="button">Restore</button>
+    </div>
+  </dialog>
+  <div id="syncDevices" class="synced-tree" role="tree" aria-label="Synced tabs from other devices"></div>
+ </section>
+</div></section>
+<div id="contextMenu" class="context-menu hidden" role="menu"></div>
+<script src="debug-log.js"></script>
+<script src="tab-journal.js"></script>
+<script src="dashboard.js"></script>
+<script src="arbora-session-core.global.js"></script>
+<script src="manager-session-runtime.js"></script>
+<script src="manager-tree-ui.js"></script>
+<script src="manager-ui.js"></script>
+<script src="same-page.js"></script>
+<script src="sync-crypto.js"></script>
+<script src="sync-files.js"></script>
+<script src="sync-document.js"></script>
+<script src="sync-location.js"></script>
+<script src="sync-store.js"></script>
+<script src="sync-ui.js"></script>
+</body></html>

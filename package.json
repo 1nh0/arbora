@@ -1,0 +1,18 @@
+{
+  "name": "arbora",
+  "private": true,
+  "version": "0.3.12",
+  "description": "Arbora for Vivaldi: Windows and Android extensions, shared session core, tools and docs",
+  "scripts": {
+    "test:windows": "bash tools/test_windows.sh",
+    "test:session-core": "bash tools/test_session_core.sh",
+    "test:android": "bash tools/test_android.sh",
+    "package:android": "python tools/package_android.py"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "playwright": "1.57.0"
+  }
+}

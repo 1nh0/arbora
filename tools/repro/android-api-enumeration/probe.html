@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Enumeration repro</title></head>
+<body><h1>Read-only enumeration repro</h1>
+<p>Does not activate, reload, create, close or modify native tabs. No collector/cache dependency.</p>
+<label>Native regular-tab count, checked independently <input id="native" type="number" min="0" value="0"></label><br>
+<label>Tested Vivaldi version <input id="browser" value="8.3.4192.71"></label><br>
+<label>Stage <select id="stage"><option>baseline</option><option>after-force-stop</option><option>after-reboot</option></select></label><br>
+<button id="collect">Collect sanitized counts</button>
+<pre id="result">Ready</pre><script src="probe.js"></script><script src="ui.js"></script></body></html>

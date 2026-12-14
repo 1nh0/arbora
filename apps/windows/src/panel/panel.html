@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Arbora</title>
+  <link rel="icon" href="/icons/icon32.png">
+  <link rel="stylesheet" href="../shared/appearance.css">
+  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="../shared/icon-picker.css">
+  <script type="module" src="panel.js"></script>
+<script src="../shared/release-notices.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="header-bar">
+      <div class="brand">
+        <img src="/icons/icon48.png" alt="" width="24" height="24">
+        <div><strong>Arbora</strong><div class="version" id="version"></div></div>
+      </div>
+      <div class="view-switcher" role="group" aria-label="Panel view" hidden>
+        <button type="button" data-view="trees" data-icon="trees" title="Tree Management" aria-label="Tree Management" aria-pressed="true"></button>
+        <button type="button" data-view="sessions" data-icon="sessions" title="Session Management" aria-label="Session Management" aria-pressed="false"></button>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="new-tree" data-tree-only data-icon="plus" title="New Tree" aria-label="New Tree" disabled></button>
+        <button type="button" id="jump-active" data-tree-only data-icon="target" title="Jump to active tab" aria-label="Jump to active tab" disabled></button>
+        <button type="button" id="settings" data-icon="settings" title="Settings" aria-label="Settings" hidden></button>
+      </div>
+    </div>
+    <div id="restoring" class="version" role="status" hidden>Restoring…</div>
+    <div class="search-bar" data-tree-only>
+      <div class="search-field">
+        <span data-icon="search"></span>
+        <input id="search" type="text" aria-label="Search tabs and Trees" placeholder="Search tabs and Trees" autocomplete="off">
+        <button type="button" id="clear-search" data-icon="close" title="Clear search" aria-label="Clear search" hidden></button>
+      </div>
+      <button type="button" id="search-options" data-icon="more" title="Search options" aria-label="Search options" disabled></button>
+    </div>
+    <div class="edit-bar" hidden>
+      <div class="edit-title-row">
+        <button type="button" id="edit-back" data-icon="back" title="Back" aria-label="Back"></button>
+        <h1 id="edit-title"></h1>
+      </div>
+      <div class="search-bar">
+        <div class="search-field">
+          <span data-icon="search"></span>
+          <input id="edit-search" type="search" aria-label="Search this session" placeholder="Search" autocomplete="off">
+        </div>
+      </div>
+      <label class="edit-changes" hidden><input id="edit-changes" type="checkbox"> Show only changes</label>
+    </div>
+    <div class="session-tools" data-session-only hidden>
+      <div id="session-edit-note" class="session-note" role="status" hidden></div>
+      <div class="search-bar">
+        <div class="search-field">
+          <span data-icon="search"></span>
+          <input id="session-search" type="search" aria-label="Search sessions" placeholder="Search" autocomplete="off">
+        </div>
+        <button type="button" id="session-new" data-icon="plus" title="New Session" aria-label="New Session"></button>
+        <button type="button" id="session-delete" data-icon="minus" title="Delete Session" aria-label="Delete Session" disabled></button>
+        <button type="button" id="session-edit" data-icon="edit" title="Edit Session" aria-label="Edit Session" disabled></button>
+      </div>
+      <select id="session-sort" aria-label="Sort sessions">
+        <option value="manual">Sort Manually</option>
+        <option value="title">Sort by Title</option>
+        <option value="created" selected>Sort by Date Created</option>
+        <option value="modified">Sort by Date Modified</option>
+        <option value="type">Sort by Type</option>
+      </select>
+    </div>
+    <div class="release-notice" data-release-notice hidden>
+      <span role="status"></span>
+      <a target="_blank" rel="noopener noreferrer">View release</a>
+      <button type="button" aria-label="Dismiss release notice">×</button>
+    </div>
+    <div class="message-bar" hidden>
+      <span role="status"></span>
+      <button type="button" data-icon="close" aria-label="Dismiss message" title="Dismiss message"></button>
+    </div>
+  </header>
+  <main class="panel-scroll">
+    <div id="trees" aria-label="Tree Management"></div>
+    <div id="sessions" aria-label="Session Management" hidden></div>
+    <div id="session-editor" aria-label="Edit session" hidden></div>
+  </main>
+  <footer class="session-footer" data-session-only hidden>
+    <label><input id="session-auto-save" type="checkbox" checked> Auto Save Sessions</label>
+  </footer>
+</body>
+</html>

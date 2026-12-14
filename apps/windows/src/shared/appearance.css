@@ -1,0 +1,85 @@
+:root {
+  color-scheme: light;
+  --panel: #f4f4f5;
+  --surface: #fff;
+  --text: #1a1a1a;
+  --muted: #6b6b6b;
+  --hover: var(--light-hover, #dff6f9);
+  --hover-text: var(--light-hover-text, #0037ff);
+  --active: var(--light-active, #a200ff25);
+  --active-text: var(--light-active-text, rgb(255, 0, 204));
+  --selected: var(--light-selected, #cce0fa);
+  --pill: #ebebeb;
+  --tree-pill: #ebebeb; /* native pill grey */
+  --pill-text: #5a5a5a;
+  --section: #ececee;
+  --section-header: var(--light-section-header, #ececee);
+  --active-dot: var(--light-active-dot, #2f7beb);
+  --divider: #e5e5e5;
+  --field-border: #ddd;
+  --control-border: #d0d0d0;
+  /* Native Vivaldi density "Regular" = 4px gap (copied, not followed live) */
+  --density-gap: 4px;
+  font: 13px "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--panel);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --panel: #1c1c1f;
+  --surface: #2a2a2e;
+  --text: #e6e6e6;
+  --muted: #a0a0a0;
+  --hover: var(--dark-hover, #173a40);
+  --hover-text: var(--dark-hover-text, #8ab4ff);
+  --active: var(--dark-active, #a200ff40);
+  --active-text: var(--dark-active-text, #ff6bdf);
+  --selected: var(--dark-selected, #23406a);
+  --pill: #3a3a3f;
+  --tree-pill: #3a3a3f;
+  --pill-text: #cfcfcf;
+  --section: #26262a;
+  --section-header: var(--dark-section-header, #26262a);
+  --active-dot: var(--dark-active-dot, #4c8df0);
+  --divider: #414146;
+  --field-border: #53535a;
+  --control-border: #53535a;
+}
+
+* { box-sizing: border-box; }
+body { font: inherit; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+button:not(:disabled) { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--hover-text); outline-offset: 1px; }
+
+.confirmation {
+  width: min(360px, calc(100% - 16px));
+  padding: 16px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+.confirmation::backdrop { background: rgb(70 70 70 / 30%); }
+.confirmation h2 { font-size: 13px; font-weight: 600; margin: 0; }
+.confirmation p { font-size: 13px; margin: 8px 0 0; }
+.confirmation-actions { display: flex; justify-content: end; gap: 8px; margin-top: 16px; }
+.session-password { display: block; margin: 8px 0; }
+.session-password input { margin-inline: 6px; }
+.confirmation .session-error { color: var(--danger, #b42318); }
+.confirmation .passphrase-warning { font-size: 13px; }
+.confirmation .password-manager-note { color: #c62828; font-size: 15px; font-weight: bold; }
+.confirmation-actions button, .action {
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  padding: 5px 10px;
+}
+.action { background: #0037ff; border-color: transparent; color: #fff; }
+.action.destructive { background: #c62828; }
+.action:disabled { color: var(--muted); background: var(--section); }
+/* Restore… dialog (rev.10) */
+.restore-option { display: block; margin: 6px 0; }
+.restore-note { margin: 8px 0; }
+.session-password .show-passphrase { vertical-align: middle; padding: 2px 6px; line-height: 0; }

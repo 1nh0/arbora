@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Arbora Settings</title>
+    <link rel="icon" href="/icons/icon32.png">
+    <link rel="stylesheet" href="../shared/appearance.css">
+    <link rel="stylesheet" href="settings.css">
+    <link rel="stylesheet" href="../shared/icon-picker.css">
+    <script type="module" src="settings.js"></script>
+  <script src="../shared/release-notices.js" defer></script>
+</head>
+  <body>
+    <main>
+      <h1>Arbora Settings</h1>
+      <div class="settings-layout">
+        <div class="settings-tabs" role="tablist" aria-label="Settings" aria-orientation="horizontal">
+          <button type="button" role="tab" id="appearance-tab" aria-controls="appearance" aria-selected="true">Appearance</button>
+          <button type="button" role="tab" id="behaviour-tab" aria-controls="behaviour" aria-selected="false" tabindex="-1">Behaviour</button>
+          <button type="button" role="tab" id="search-tab" aria-controls="search-settings" aria-selected="false" tabindex="-1">Search</button>
+          <button type="button" role="tab" id="closed-tab" aria-controls="closed-settings" aria-selected="false" tabindex="-1">Closed tabs</button>
+          <button type="button" role="tab" id="sessions-tab" aria-controls="sessions" aria-selected="false" tabindex="-1">Sessions</button>
+          <button type="button" role="tab" id="sync-tab" aria-controls="sync" aria-selected="false" tabindex="-1">Sync</button>
+          <button type="button" role="tab" id="debug-tab" aria-controls="debug" aria-selected="false" tabindex="-1">Debug</button>
+        </div>
+        <div>
+          <section id="appearance" role="tabpanel" aria-labelledby="appearance-tab">
+            <form id="appearance-form">
+              <div class="setting">
+                <label for="font-size">Font size</label>
+                <div class="control">
+                  <input id="font-size" name="fontSize" type="range" min="10" max="20" value="17">
+                  <output for="font-size">17 px</output>
+                </div>
+              </div>
+              <div class="setting">
+                <label for="theme">Theme</label>
+                <select id="theme" name="theme">
+                  <option value="system">Follow Windows</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </div>
+              <div class="setting">
+                <label for="hover-close">Hover close button on tabs</label>
+                <input id="hover-close" name="hoverClose" type="checkbox" checked>
+              </div>
+              <div class="setting"><label for="tree-name-bold-default">Bold tree names by default</label><input id="tree-name-bold-default" type="checkbox" disabled></div>
+              <fieldset class="setting">
+                <legend>Tree separators</legend>
+                <label for="divider-style">Divider style</label>
+                <select id="divider-style" name="dividerStyle">
+                  <option value="none">None</option>
+                  <option value="solid">Solid</option>
+                  <option value="dashed">Dashed</option>
+                  <option value="dotted">Dotted</option>
+                  <option value="spacing">Extra spacing</option>
+                </select>
+                <label for="divider-color">Divider colour</label>
+                <input id="divider-color" name="dividerColor" type="color" value="#b7b9bf">
+                <label for="divider-width">Divider thickness (px)</label>
+                <input id="divider-width" name="dividerWidth" type="number" min="1" max="6" value="1" required>
+                <label for="divider-length">Divider width (%)</label>
+                <input id="divider-length" name="dividerLength" type="number" min="10" max="100" step="5" value="100" required>
+                <label for="divider-align">Divider alignment</label>
+                <select id="divider-align" name="dividerAlign">
+                  <option value="left">Left</option>
+                  <option value="center">Centre</option>
+                  <option value="right">Right</option>
+                </select>
+              </fieldset>
+            </form>
+            <section class="setting" aria-labelledby="row-colours-heading">
+              <h2 id="row-colours-heading">Row and section colours</h2>
+              <div class="palette-columns" id="palettes"></div>
+              <button type="button" class="action" id="reset-colours">Reset to defaults</button>
+            </section>
+            <div class="setting">
+              <label for="active-dot">Blue active-tab indicator on folders</label>
+              <select id="active-dot" data-preference="activeDot">
+                <option value="always">Always show on ancestor folders</option>
+                <option value="collapsed">Only when the ancestor folder is collapsed</option>
+              </select>
+            </div>
+            <section class="setting" data-release-settings hidden>
+              <h2>Release notifications</h2>
+              <label>Check interval in hours (0 = off)
+                <input type="number" min="0" max="8760" step="1" value="0" required>
+              </label>
+              <button type="button">Check now</button>
+              <p role="status"></p>
+            </section>
+            <div class="setting">
+              <label><input type="checkbox" data-preference="arboraFolderFavicons"> Use tab favicons for folders</label>
+              <label><input type="checkbox" data-preference="arboraCustomFolderIcons"> Allow custom folder icons</label>
+            </div>
+            <form class="setting" id="tree-style">
+              <h2>Tree icons and colours</h2>
+              <label for="styled-tree">Tree</label>
+              <select id="styled-tree" name="tree" disabled></select>
+              <fieldset id="tree-icons">
+                <legend>Tree icon</legend>
+                <div id="icon-picker"></div>
+              </fieldset>
+              <label class="control"><input type="checkbox" name="useColor"> Use a Tree colour</label>
+              <label class="control">Tree colour <input type="color" name="treeColor" value="#1a1a1a" disabled></label>
+              <button type="submit" class="action" disabled>Save Tree icon</button>
+              <label>Upload icon
+                <input type="file" id="upload-icon" accept=".png,.svg,.ico">
+              </label>
+              <p class="status" id="upload-status" role="status"></p>
+            </form>
+          </section>
+          <section id="behaviour" role="tabpanel" aria-labelledby="behaviour-tab" hidden>
+            <div class="setting">
+              <label for="middle-click">Middle-click on a tab</label>
+              <select id="middle-click" data-preference="middleClick">
+                <option value="close">Close tab</option>
+                <option value="hibernate">Hibernate tab</option>
+                <option value="duplicate">Duplicate tab</option>
+                <option value="reload">Reload tab</option>
+                <option value="nothing">Do nothing</option>
+              </select>
+            </div>
+            <div class="setting">
+              <label for="close-threshold">Confirm when closing or deleting more than N items</label>
+              <input id="close-threshold" data-preference="closeThreshold" type="number" min="0" value="8" required>
+            </div>
+            <div class="setting">
+              <label for="duplicate-threshold">Confirm when duplicating more than N tabs</label>
+              <input id="duplicate-threshold" data-preference="duplicateThreshold" type="number" min="0" value="10" required>
+            </div>
+            <div class="setting">
+              <label for="inactive-days">Consider a tab inactive after N days</label>
+              <input id="inactive-days" data-preference="inactiveDays" type="number" min="1" max="365" value="7" required>
+            </div>
+            <div class="setting">
+              <label class="control"><input type="checkbox" data-preference="unreadInTrees" checked> Show unread tabs in semi-bold in the Trees</label>
+            </div>
+          </section>
+          <section id="search-settings" role="tabpanel" aria-labelledby="search-tab" hidden>
+            <div class="setting">
+              <label for="search-mode">Search results</label>
+              <select id="search-mode" data-preference="searchMode">
+                <option value="filter">Filter the tree</option>
+                <option value="list">Show a list</option>
+              </select>
+            </div>
+          </section>
+          <section id="closed-settings" role="tabpanel" aria-labelledby="closed-tab" hidden>
+            <div class="setting">
+              <label for="retention">Keep closed items</label>
+              <div class="control">
+                <select id="retention">
+                  <option value="forever">Forever</option>
+                  <option value="days">For a number of days</option>
+                </select>
+                <label id="retention-days-control" class="control" hidden>
+                  Days <input id="retention-days" type="number" min="1" required>
+                </label>
+              </div>
+            </div>
+            <section class="setting">
+              <h2>Closed history</h2>
+              <output id="closed-count">0 tracked closed tabs</output>
+              <button type="button" class="action destructive" id="clear-closed" disabled>Delete all closed items</button>
+            </section>
+          </section>
+          <section id="sessions" role="tabpanel" aria-labelledby="sessions-tab" hidden></section>
+          <section id="sync" role="tabpanel" aria-labelledby="sync-tab" hidden></section>
+          <section id="debug" role="tabpanel" aria-labelledby="debug-tab" hidden>
+            <form id="debug-form">
+              <fieldset class="setting">
+                <legend>Restore mode</legend>
+                <label><input type="radio" name="restoreMode" value="as-is" checked> As is</label>
+                <label><input type="radio" name="restoreMode" value="fresh"> Fresh restore session</label>
+                <label><input type="radio" name="restoreMode" value="demand"> On-demand tabs</label>
+                <label><input type="radio" name="restoreMode" value="bulk"> Bulk window creation</label>
+                <p class="hint">Fresh restore applies to full sessions only. It opens every saved window first, then closes all old windows whole, without checking or keeping their tabs. Private windows stay open. Auto Save Sessions still applies.</p>
+              </fieldset>
+            <label>Fixture label <input id="change4-fixture" maxlength="40" placeholder="181-tabs"></label>
+            <label>Browser start <select id="change4-profile"><option>warm</option><option>cold</option></select></label>
+            <label>Vivaldi lazy loading <select id="change4-lazy_load"><option>unknown</option><option>on</option><option>off</option></select></label>
+            <label>Always load pinned tabs <select id="change4-pinned_load"><option>unknown</option><option>on</option><option>off</option></select></label>
+            <button id="change4-export" type="button">Re-export latest timing run</button>
+            <label><input type="checkbox" id="change4-probe">Activate a background row after the tree is drawn (benchmark)</label>
+            <output id="restore-export-status"></output>
+
+            </form>
+          </section>
+          <p class="status" role="alert" id="error" hidden></p>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

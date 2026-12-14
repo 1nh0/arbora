@@ -1,0 +1,21 @@
+# Build and test artefacts (never commit private browser sessions)
+dist/
+artifacts/
+coverage/
+.nyc_output/
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+*.log
+*.zip
+# Never commit browser profiles or exported session data
+User Data/
+Default/
+*.sqlite
+*.db
+*private-backup*.json
+*.private.json
+
+# Release signing keys stay outside the repository
+*.pem

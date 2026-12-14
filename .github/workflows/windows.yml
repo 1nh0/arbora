@@ -1,0 +1,26 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+    paths: ['apps/windows/**', 'packages/**', 'tools/**', 'package.json', 'package-lock.json', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['apps/windows/**', 'packages/**', 'tools/**', 'package.json', 'package-lock.json', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.57.0-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Shared library (session-core)
+        run: bash tools/test_session_core.sh
+      - name: Install pinned test dependencies
+        run: npm ci
+      - name: Windows app tests
+        run: bash tools/test_windows.sh

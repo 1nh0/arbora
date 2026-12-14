@@ -1,0 +1,18 @@
+body { margin: 0; background: var(--panel); color: var(--text); }
+main { max-width: 42rem; margin: 3rem auto; padding: 0 1.5rem; }
+h1 { font-size: 1.4rem; font-weight: 600; margin: 0 0 1rem; }
+.original-title { font-weight: 600; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.address {
+  margin: 0 0 1rem; padding: .6rem .75rem; background: var(--surface); border: 1px solid var(--field-border);
+  border-radius: 6px; font-family: Consolas, monospace; font-size: .9em;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto;
+}
+.address:empty::before { content: "(no address)"; color: var(--muted); font-style: italic; }
+button {
+  font: inherit; padding: .4rem 1rem; color: var(--text); background: var(--surface);
+  border: 1px solid var(--control-border); border-radius: 6px; cursor: pointer;
+}
+button:hover { background: var(--hover); color: var(--hover-text); }
+.status { color: var(--muted); min-height: 1.4em; }
+/* NS5 (session change 2): a pending tab only says it is opening its page. */
+.pending #copy-address, .pending #copy-status { display: none; }

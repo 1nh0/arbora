@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Vivaldi Android Enumeration Repro",
+  "version": "0.0.1",
+  "description": "Standalone read-only count probe. No cache, storage, networking or tab mutation.",
+  "permissions": ["tabs", "tabGroups"],
+  "options_page": "probe.html",
+  "action": {"default_popup": "probe.html"}
+}

@@ -1,0 +1,1 @@
+document.title='Arbora control '+location.hash.slice(1);

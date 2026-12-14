@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quick Tab Manager</title><link rel="stylesheet" href="quick-popup.css"><script src="release-notices.js" defer></script>
+</head>
+<body class="popup">
+<header class="topbar"><div class="brand"><img src="icons/icon32.png" width="25" height="25" alt=""><div><strong>Arbora</strong><small>Quick Tab Manager</small></div></div>
+ <div class="toolbar"><button id="managerNewFolder" type="button" title="New Tree" aria-label="New Tree">＋</button><button id="managerReload" type="button" title="Refresh" aria-label="Refresh">⟳</button><button id="quickOpenDashboard" type="button" title="Open Full Dashboard" aria-label="Open Full Dashboard">↗</button><button id="quickSettings" type="button" title="Settings in Full Dashboard" aria-label="Settings in Full Dashboard">⚙</button><button id="managerTools" type="button" title="Tools" aria-label="Tools">⋯</button></div></header>
+<section id="logicalManager" class="view" aria-label="Logical Tab Tree folders">
+ <div class="searchbar"><span aria-hidden="true">⌕</span><input id="managerSearch" type="search" placeholder="Search tabs and Trees" spellcheck="false" autocomplete="off" aria-label="Search tabs and Trees"><button id="managerClearSearch" type="button" title="Clear search">×</button></div>
+ <div class="statusline"><span id="managerCounts">Loading…</span><span id="scanStatus">Preparing</span></div>
+ <div id="managerStatus" class="notice" role="status" aria-live="polite">Loading your logical Tree…</div>
+<div class="notice" data-release-notice hidden>
+      <span role="status"></span>
+      <a target="_blank" rel="noopener noreferrer">View release</a>
+      <button type="button" aria-label="Dismiss release notice">×</button>
+    </div>
+ <div id="managerWarnings" class="warnings"></div>
+ <main id="managerTree" class="manager-tree" role="tree" aria-label="Logical folder hierarchy"></main>
+ <section id="quickNative" class="hidden" aria-label="Read-only native stacks"><p class="hint">Native stacks are independent. This reference never moves or converts them.</p><div id="managerNativeCopyList"></div></section>
+ <footer id="managerSelectionBar" class="foot selection-hint" aria-label="Selected tab actions">
+  <span id="managerSelectedCount">Tap to activate · Long-press to select</span>
+  <select id="managerTargetFolder" aria-label="Destination logical folder"></select>
+  <button id="managerMoveSelected" type="button">Move selected</button>
+  <button id="managerUnassignSelected" type="button">Move to Dynamic</button>
+  <button id="managerCloseSelected" type="button">Close</button>
+  <button id="managerCancelSelection" type="button">Cancel</button>
+  <button id="managerSelect" type="button" aria-pressed="false">Select tabs</button>
+ </footer>
+</section>
+<div id="contextMenu" class="context-menu hidden" role="menu"></div>
+<script src="debug-log.js"></script>
+<script src="manager-session-runtime.js"></script>
+<script src="manager-tree-ui.js"></script><script src="quick-popup.js"></script></body></html>
