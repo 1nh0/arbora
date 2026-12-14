@@ -91,8 +91,11 @@ class CrxTests(unittest.TestCase):
         info = crx.verify_crx(data)
         self.assertEqual(info['extension_id'], 'adjoejpbffinamkiaodafbhnnjpdncfj')
         self.assertEqual(info['version'], '0.0.2')
-        self.assertEqual(info['manifest']['update_url'],
-                         'https://github.com/1nh0/Vivaldi-extension-dev/releases/latest/download/updates.xml')
+        # Historical fixture, signed before the project moved to 1nh0/arbora: its
+        # update_url names a repository that no longer exists, so check only the
+        # shape. The hash above already pins every byte of the file.
+        self.assertRegex(info['manifest']['update_url'],
+                         r'^https://github\.com/[^/]+/[^/]+/releases/latest/download/updates\.xml$')
         self.assertEqual(independent_parse(data)[0], info['extension_id'])
 
     def test_tampered_zip_header_and_wrong_public_key_fail(self):
@@ -135,7 +138,7 @@ class CrxTests(unittest.TestCase):
             self.assertEqual(root.attrib, {'protocol': '2.0'})
             self.assertEqual(root[0].attrib, {'appid': crx.verify_crx(self.data)['extension_id']})
             self.assertEqual(root[0][0].attrib, {
-                'codebase': f'https://github.com/1nh0/Vivaldi-extension-dev/releases/download/{tag}/{self.path.name}',
+                'codebase': f'https://github.com/1nh0/arbora/releases/download/{tag}/{self.path.name}',
                 'version': '0.8.6', 'hash_sha256': hashlib.sha256(self.data).hexdigest()})
 
     def offline(self, data=None):

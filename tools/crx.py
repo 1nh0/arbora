@@ -12,7 +12,7 @@ import zipfile
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-DEFAULT_RELEASE_REPO = '1nh0/Vivaldi-extension-dev'
+DEFAULT_RELEASE_REPO = '1nh0/arbora'
 SIGNATURE_CONTEXT = b'CRX3 SignedData\x00'
 
 
