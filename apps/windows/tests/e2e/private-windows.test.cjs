@@ -129,6 +129,8 @@ browserTest('PW-01–PW-04, PW-06–PW-09 and RM-02: Chromium private panel, lif
         const state = createLiveState();
         const window = createWindow();
         const tab = createTab({ url, title: 'Synthetic Normal Source', active: true });
+        // #331: a new window and Tree start collapsed; this saved session was saved with them open.
+        window.expanded = window.trees[0].expanded = true;
         window.trees[0].children.push(tab);
         window.active = tab.id;
         state.windows.push(window);

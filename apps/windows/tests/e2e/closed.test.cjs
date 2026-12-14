@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
+const { expandAll, reveal } = require('./expansion.cjs');
 const { browserTest, rowBox, withExtension } = require('./harness.cjs');
 
 browserTest('Closed actions in a disposable browser', async (t) => {
@@ -43,7 +44,12 @@ browserTest('Closed actions in a disposable browser', async (t) => {
       port.postMessage({ action, ack: 1 });
     }), request);
     const move = (ids, target) => action({ type: 'drop', ids, target, position: 'inside' });
-    const closeTab = (id) => action({ type: 'close-tab', id });
+    // #331: new folders and Closed groups, paths and folders start collapsed; these checks act on open rows.
+    const closeTab = async (id) => {
+      const result = await action({ type: 'close-tab', id });
+      await expandAll(panel);
+      return result;
+    };
     const nameNew = async (name) => {
       const input = panel.locator('.inline-rename');
       await input.waitFor();
@@ -56,12 +62,16 @@ browserTest('Closed actions in a disposable browser', async (t) => {
     const folder = async (parent, name) => {
       await rightClick(title(live(parent)));
       await choose('New Folder');
-      return nameNew(name);
+      const id = await nameNew(name);
+      await expandAll(panel);
+      return id;
     };
     const closeMenu = async (id) => {
       await rightClick(title(live(id)));
       await choose('Close');
+      await expandAll(panel);
     };
+    await expandAll(panel);
     const createTabs = (count, prefix) =>
       Promise.all(Array.from({ length: count }, (_, index) => open(prefix + '-' + index)));
 
@@ -144,7 +154,7 @@ browserTest('Closed actions in a disposable browser', async (t) => {
       await move(tabs.slice(0, 3).map(({ id }) => id), clients);
       await move(tabs.slice(3).map(({ id }) => id), old);
       await closeMenu(clients);
-      await closed(clients).waitFor();
+      await reveal(panel, closed(clients));
       assert.equal(await panel.locator('dialog[open]').count(), 0);
       assert.equal(await panel.locator(`[data-closed-children-of="${clients}"]`).locator(`[data-closed-id="${old}"]`).count(), 1);
       assert.equal((await nativeTabs()).filter(({ id }) => tabs.some(({ native }) => native === id)).length, 0);
@@ -259,7 +269,7 @@ browserTest('Closed actions in a disposable browser', async (t) => {
       const id = await client.getAttribute('data-closed-id');
       const box = await rowBox(live(home));
       await title(client).dragTo(live(home), { targetPosition: { x: box.width / 2, y: box.height / 2 } });
-      await live(id).waitFor();
+      await reveal(panel, live(id));
       await eventually(() => idsIn(home), [id]);
       await eventually(() => panel.locator(`[data-children-of="${id}"] .row-tab`).count(), 5);
       await closed(id).waitFor({ state: 'detached' });
@@ -375,6 +385,7 @@ browserTest('Closed actions in a disposable browser', async (t) => {
       await closeTab(last);
       const groupHeader = panel.locator('.section-subheader', { hasText: 'Window · closed' });
       await groupHeader.waitFor();
+      await reveal(panel, closed(last));
       await title(closed(last)).dblclick();
       await live(last).waitFor();
       assert.equal(await groupHeader.count(), 0);

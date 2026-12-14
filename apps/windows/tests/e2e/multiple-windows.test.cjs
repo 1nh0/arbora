@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
+const { reveal } = require('./expansion.cjs');
 const { browserTest, rowBox, withExtension } = require('./harness.cjs');
 
 browserTest('Multiple windows in a disposable browser', async (t) => {
@@ -65,7 +66,8 @@ browserTest('Multiple windows in a disposable browser', async (t) => {
       const ordering = [firstId, third.id];
       await eventually(() => headers(panel), labels(ordering, firstId));
       await eventually(() => headers(third.view), labels(ordering, third.id));
-      await groups.locator('.section-subheader').waitFor();
+      // #331: the Closed section starts collapsed.
+      await reveal(panel, groups.locator('.section-subheader'));
     });
 
     await t.test('MW3 and CM5: the window header menu expands and collapses only its own Trees and folders', async () => {
@@ -151,7 +153,7 @@ browserTest('Multiple windows in a disposable browser', async (t) => {
       await closeWindow(source.native);
       const group = groups.filter({ has: panel.getByText('Synthetic restore Tree', { exact: true }) });
       const heading = group.locator('.section-subheader .section-title');
-      await heading.waitFor();
+      await reveal(panel, heading);
       assert.match(await heading.textContent(), /^Window · closed .*\p{Decimal_Number}.*, .*\p{Decimal_Number}.*$/u);
       assert.equal(await group.locator(`[data-closed-children-of="${inner}"] > .row-tab`).count(), 2);
       await heading.dblclick();
@@ -195,7 +197,9 @@ function action(panel, action) {
 }
 
 async function drag(source, target, y) {
-  await source.waitFor();
+  // #331: open whatever collapsed parent hides either row.
+  await reveal(source.page(), source);
+  await reveal(target.page(), target);
   const box = await rowBox(target);
   await source.dragTo(target, { targetPosition: { x: box.width / 2, y: box.height * y } });
 }

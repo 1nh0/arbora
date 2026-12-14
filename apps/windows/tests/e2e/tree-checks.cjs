@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { reveal } = require('./expansion.cjs');
 const { rowBox } = require('./harness.cjs');
 
 // Window headers also carry a count pill, so the accessible name is the title followed by the count.
@@ -260,9 +261,10 @@ module.exports = async function treeChecks(t, { panel, worker, context }) {
     await renameCurrent(panel, 'Second');
     await drag(panel, 'First', 'Clients', .5, true);
     const work = card(panel, 'Work');
-    await work.getByText('First', { exact: true }).waitFor();
+    // #331: Clients starts collapsed; open it to see what was dropped into it.
+    await reveal(panel, work.getByText('First', { exact: true }));
     await drag(panel, 'Second', 'Clients', .5, true);
-    await work.getByText('Second', { exact: true }).waitFor();
+    await reveal(panel, work.getByText('Second', { exact: true }));
     assert.equal(await row(panel, 'Clients').locator('.count-pill').innerText(), '2');
     await worker.evaluate((id) => chrome.tabs.remove(id), tabs[0].id);
     await row(panel, 'First').waitFor({ state: 'detached' });

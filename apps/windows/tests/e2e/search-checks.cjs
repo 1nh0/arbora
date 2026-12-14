@@ -7,6 +7,8 @@ module.exports = async function searchChecks(t, context, origin, panelPath) {
   await panel.setViewportSize({ width: 400, height: 700 });
   await panel.goto(origin + '/' + panelPath);
   assert.equal(await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'fixture-seed' })), true);
+  // #331: the Trees heading starts collapsed; the example is about folders inside it.
+  await panel.evaluate(() => chrome.storage.local.set({ treesExpanded: true }));
   const search = panel.locator('#search');
   const optionsButton = panel.getByRole('button', { name: 'Search options' });
   const optionsMenu = panel.getByRole('menu', { name: 'What to search' });

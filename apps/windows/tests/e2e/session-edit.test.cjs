@@ -41,6 +41,9 @@ function createFixture({ passphrase, markers }) {
       const second = createWindow();
       second.trees[0].children.push(tab('Zeta'));
       state.windows.push(first, second);
+      // #331: new windows, Trees and folders start collapsed; this session was saved with them open.
+      const open = (node) => { node.expanded = true; (node.trees ?? node.children ?? []).forEach(open); };
+      state.windows.forEach(open);
       return await store.saveNamed(state, { name: 'Synthetic Edit' });
     } finally {
       store.close();
@@ -146,6 +149,9 @@ browserTest('SM-11, SM-12 and SM-14: Edit view edits, saves, cancels on close, a
       await picker.locator('.inline-rename').press('Enter');
       await move.click();
       const destination = await row('Synthetic Destination').getAttribute('data-item-id');
+      // #331: the new folder starts collapsed; open it to see what moved into it.
+      const destinationToggle = row('Synthetic Destination').locator('.triangle');
+      if (await destinationToggle.getAttribute('aria-expanded') === 'false') await destinationToggle.click();
       await editor.locator(`[data-children-of="${destination}"]`).getByText('Synthetic Alpha', { exact: true }).waitFor();
 
       await choose(panel, row('Synthetic Folder'), 'Move to Folder');

@@ -57,6 +57,9 @@ browserTest('SM-13 and SM-15: versions under their parent, Show only changes, on
         work.children.push(createTab({ url: markers.three, title: 'Synthetic Three' }));
         window.trees.push(work);
         state.windows.push(window);
+        // #331: a new window and Trees start collapsed; this session was saved with them open.
+        window.expanded = true;
+        for (const tree of window.trees) tree.expanded = true;
         await sessions.saveNamed(state, { name: 'Synthetic Parent' });
       } finally {
         sessions.close();

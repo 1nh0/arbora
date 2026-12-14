@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { expandAll, reveal } = require('./expansion.cjs');
 const { browserTest, withExtension } = require('./harness.cjs');
 
 browserTest('CM3: panel menus share explicit dismissal', async (t) => {
@@ -13,6 +14,8 @@ browserTest('CM3: panel menus share explicit dismissal', async (t) => {
     }
 
     const treeTab = (title) => panel.locator('.tree-card .row-tab').filter({ hasText: title });
+    // #331: the window, Trees, Views and Closed start collapsed; these checks need their rows shown.
+    await expandAll(panel);
     const closingTab = treeTab('Synthetic Closed Tab');
     await closingTab.hover();
     await closingTab.locator('.row-close').click();
@@ -21,6 +24,8 @@ browserTest('CM3: panel menus share explicit dismissal', async (t) => {
     const search = panel.locator('#search');
     const menu = panel.locator('.context-menu:not(.submenu):popover-open');
     const cards = panel.locator('.context-menu:popover-open');
+    await reveal(panel, panel.locator('[data-tab-view="unread"] .row-tab').filter({ hasText: 'Synthetic Menu Tab' }));
+    await reveal(panel, closed.locator('.row-tab').filter({ hasText: 'Synthetic Closed Tab' }));
 
     async function checkDismissal(target, outside, item) {
       for (const [reason, dismiss] of [

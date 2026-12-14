@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
 const { arboraWorker, browserTest, withBrowser } = require('./harness.cjs');
+const { expandAll } = require('./expansion.cjs');
 const movingChecks = require('./moving-checks.cjs');
 
 const panelPath = '/src/panel/panel.html';
@@ -42,6 +43,8 @@ browserTest('clicks and activation in a disposable profile', async (t) => {
     };
     const defaultTree = await eventually(() => panel.locator('.row-tree').first().getAttribute('data-item-id'), Boolean);
     const folderId = await newFolder(panel, defaultTree);
+    // #331: the window, Default Tree and new folder start collapsed; these checks start from open rows.
+    await expandAll(panel);
     const move = (tabId, parentId) => arboraAction(panel, { type: 'move', tabId, parentId, index: 0 });
     const expanded = (id) => panel.locator(`[data-children-of="${id}"]`).evaluate((node) => !node.hidden);
 
@@ -121,6 +124,7 @@ browserTest('clicks and activation in a disposable profile', async (t) => {
     await t.test('CA-01: clicking a tab in another window activates it and focuses that window', async () => {
       const other = await panel.evaluate(() => chrome.windows.create({ url: 'about:blank#other-window', focused: false }));
       const id = await bindingId(panel, other.tabs[0].id);
+      await expandAll(panel);
       await calls();
       await row(id).locator('.row-title').click();
       await eventually(() => panel.evaluate((tabId) => chrome.tabs.get(tabId).then((tab) => tab.active), other.tabs[0].id), true);
