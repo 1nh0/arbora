@@ -283,6 +283,7 @@ export function startReciprocity(browser, liveState, {
       return addTab(tab, { external, awaitingFirstCommit: tab.openerTabId === undefined && external === undefined }, inTabBar ?? tabBarContains(tab));
     });
   });
+  let genericFolderFavicon;
   const appearanceChanges=new Map();
   let appearanceTimer;
   function drainAppearance(){
@@ -305,14 +306,15 @@ export function startReciprocity(browser, liveState, {
   }
   browser.tabs.onUpdated.addListener((id, updates, tab) => {
     if(!startupEvents && !startupRestoring && !restoring && tabs.has(id) && tab && tracksTab(tab) && updates.title===undefined && updates.url===undefined &&
-      (updates.discarded!==undefined || updates.favIconUrl!==undefined)){
+      updates.status !== 'complete' && (updates.discarded!==undefined || updates.favIconUrl!==undefined)){
       const binding=tabs.get(id);
       appearanceChanges.set(id,{binding,updates:{...appearanceChanges.get(id)?.updates,...updates}});
       appearanceTimer??=setTimeout(drainAppearance,16);
       return;
     }
     if(appearanceChanges.has(id))drainAppearance();
-    if (!['url','title','favIconUrl','discarded'].some(key => key in updates) && !(tab && isPanelTab(tab))) return;
+    if (!['url','title','favIconUrl','discarded'].some(key => key in updates) &&
+        (incognito || updates.status !== 'complete') && !(tab && isPanelTab(tab))) return;
     if (!collectEvent()) queueBrowserEvent(() => updateTab(id, updates, tab));
   });
   browser.tabs.onActivated.addListener(({ tabId, windowId }) => {
@@ -1804,6 +1806,9 @@ export function startReciprocity(browser, liveState, {
     const binding = tabs.get(nativeId);
     if (!binding) return;
     if (tab && !detached.has(nativeId) && isPanelTab(tab)) return forgetTabs([nativeId]);
+    if (!incognito && (updates.status === 'complete' || updates.favIconUrl !== undefined)) {
+      void updateFollowingFolder(nativeId);
+    }
     if (!['url', 'title', 'favIconUrl', 'discarded'].some((field) => field in updates)) return;
     const { id } = binding;
     if (updates.favIconUrl !== undefined) binding.favIconUrl = updates.favIconUrl;
@@ -1824,11 +1829,11 @@ export function startReciprocity(browser, liveState, {
     });
   }
 
-  async function cachedFolderFavicon(tab) {
-    if (!tracksTab(tab) || !tab.favIconUrl || !/^https?:/.test(tab.url || '')) return;
+  // Chromium serves both page icons and its generic fallback from this local endpoint.
+  async function readFaviconCache(pageUrl) {
     try {
       const url = new URL(browser.runtime.getURL('/_favicon/'));
-      url.searchParams.set('pageUrl', tab.url);
+      url.searchParams.set('pageUrl', pageUrl);
       url.searchParams.set('size', '32');
       const response = await fetch(url);
       if (!response.ok) return;
@@ -1837,6 +1842,16 @@ export function startReciprocity(browser, liveState, {
       const png = encodeBase64(bytes);
       if (png.startsWith('iVBORw0KGgo')) return png;
     } catch { /* unavailable in the browser's local cache */ }
+  }
+
+  async function cachedFolderFavicon(tab) {
+    if (incognito || !tracksTab(tab) || !/^https?:\/\//i.test(tab.url || '')) return;
+    const png = await readFaviconCache(tab.url);
+    if (!png) return;
+    genericFolderFavicon ??= readFaviconCache('https://arbora-no-icon.invalid/');
+    const generic = await genericFolderFavicon;
+    if (!generic) genericFolderFavicon = undefined;
+    if (generic && png !== generic) return png;
   }
 
   async function updateFollowingFolder(nativeId) {
@@ -1850,10 +1865,13 @@ export function startReciprocity(browser, liveState, {
       if (!tab.active) return;
       const png = await cachedFolderFavicon(tab);
       if (!png) return;
-      void enqueue(() => {
+      void enqueue(async () => {
         const current = findItem(state.snapshot(), binding.id);
-        if (current?.window.active !== binding.id || current.parent?.id !== found.parent.id ||
-            current.parent?.iconMode !== 'follow' || current.parent.folderFavicon === png) return;
+        if (tabs.get(nativeId) !== binding || current?.window.active !== binding.id ||
+            current.parent?.id !== found.parent.id || current.parent.iconMode !== 'follow' ||
+            current.parent.folderFavicon === png) return;
+        const latest = await browser.tabs.get(nativeId).catch(() => null);
+        if (!latest?.active || latest.url !== tab.url) return;
         return change((draft) => {
           const folder = findItem(draft, binding.id).parent;
           folder.folderFavicon = png;

@@ -74,6 +74,8 @@
   inset: auto;
   margin: 0;
   width: min(340px, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
+  overflow: auto;
   padding: 0;
   border: 1px solid var(--control-border);
   border-radius: 8px;
@@ -104,5 +106,11 @@
 }
 .icon-window-close:hover { background: var(--hover); }
 .icon-window .ip { border: 0; border-top: 1px solid var(--divider); border-radius: 0 0 8px 8px; }
-.icon-window-footer { display: flex; align-items: center; gap: 8px; padding: 6px 10px 8px; border-top: 1px solid var(--divider); }
-.icon-window-footer .ip-settings-link { margin-left: auto; font-size: 11px; color: var(--hover-text); }
+.icon-window-choices,
+.icon-window-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px 8px; }
+.icon-window-footer { border-top: 1px solid var(--divider); }
+.icon-window-footer label { display: grid; gap: 4px; min-width: 0; }
+.icon-window-footer input { max-width: 100%; }
+.icon-window-footer .ip-settings-link { font-size: 11px; color: var(--hover-text); }
+.icon-window-error { margin: 0; padding: 6px 10px 8px; border-top: 1px solid var(--divider); }
+.icon-window-error:empty { display: none; }

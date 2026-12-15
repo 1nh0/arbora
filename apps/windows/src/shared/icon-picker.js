@@ -35,7 +35,7 @@ function groupOf(text) {
   return emojiGroups.find((group) => emojiList(group).some((emoji) => emoji.text === text))?.key;
 }
 
-export function createIconPicker({ icons = new Map(), selected = '', recent = [], onPick } = {}) {
+export function createIconPicker({ icons = new Map(), selected = '', recent = [], includeDefault = true, onPick } = {}) {
   let current = selected ?? '';
   let currentIcons = icons;
   let recentList = recent;
@@ -125,7 +125,7 @@ export function createIconPicker({ icons = new Map(), selected = '', recent = []
   function iconsTabChoices() {
     // The old ten presets are standard emoji, so they live in their categories, not here.
     const stored = [...currentIcons.values()].filter((icon) => !(icon.type === 'emoji' && icon.id.startsWith('emoji-')));
-    return [folderChoice, ...stored].map(choice);
+    return (includeDefault ? [folderChoice, ...stored] : stored).map(choice);
   }
 
   function draw() {
