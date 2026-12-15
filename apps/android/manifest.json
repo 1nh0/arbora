@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Arbora for Android",
   "short_name": "Arbora",
-  "version": "0.9.9",
+  "version": "0.9.10",
   "description": "Organise Vivaldi Android tabs into Trees and folders, with portable session files and sync through a folder you choose. No network.",
   "minimum_chrome_version": "114",
   "permissions": [
@@ -19,5 +19,5 @@
   "background": {
     "service_worker": "background.js"
   },
-  "version_name": "0.9.9"
+  "version_name": "0.9.10"
 }
