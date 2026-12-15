@@ -70,6 +70,11 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 
 Arbora packages are published as assets on the [Releases page](https://github.com/1nh0/arbora/releases). The newest release is marked **Latest**.
 
+| Platform | File | Extension ID |
+| --- | --- | --- |
+| Windows | `arbora-windows-<version>.crx` | `mffmjpkgilgboojmmabjjpgibadfncfp` |
+| Android | `arbora-android-<version>.crx` | `iaglicopobaebfmlcfhnoaambflpjibb` |
+
 Windows and Android are released separately, so the Latest release may hold only one platform's file. If it has no file for your platform, use the most recent release that does. Each release's notes list the SHA-256 of its files, so you can check your download.
 
 ## Install
