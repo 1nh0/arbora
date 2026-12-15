@@ -3,6 +3,7 @@ import {
 } from '../shared/session-crypto.js';
 import { buildSessionDocument, readSessionDocument } from '../shared/session-document.js';
 import { PLACEHOLDER_PATH, readPlaceholderUrl } from '../shared/placeholder.js';
+import { readTabFavicons } from './tab-favicons.js';
 
 export const keyFilename = 'key.arbora-key';
 export const isDeviceFile = (name) => /^[a-f0-9]{4}(?:_(?:[2-9]|[1-9]\d+))?\.arbora$/i.test(name);
@@ -90,5 +91,9 @@ export async function readDeviceFile(text, credential) {
   const file = parseSessionFile(text);
   if (!file.header.master) throw new Error("Arbora couldn't read the encrypted sync data.");
   if (!matchesSessionKey(file.header, credential)) return null;
-  return readSessionDocument(await decryptSession(file, credential), { sync: true });
+  const source = await decryptSession(file, credential);
+  const document = readSessionDocument(source, { sync: true });
+  const icons = readTabFavicons(source, document.trees.windows);
+  if (icons) document.tabFavicons = icons;
+  return document;
 }

@@ -104,3 +104,4 @@ src/sync/sync-presentation.js
 src/sync/sync-storage.js
 src/sync/sync-timing.js
 src/sync/sync-worker.js
+src/sync/tab-favicons.js

@@ -16,7 +16,7 @@ function loadWorker() {
   };
   globalThis.chrome = chrome;
   globalThis.indexedDB = undefined;
-  for (const file of ['sync-crypto.js', 'sync-files.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js', 'sync-worker.js']) {
+  for (const file of ['sync-crypto.js', 'sync-files.js', 'tab-favicons.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js', 'sync-worker.js']) {
     vm.runInThisContext(fs.readFileSync(path.join(dir, file), 'utf8'), {filename: file});
   }
   return {listeners};

@@ -8,6 +8,7 @@
   const C = globalThis.ArboraSyncCrypto;
   const F = globalThis.ArboraSyncFiles;
   const D = globalThis.ArboraSyncDocument;
+  const {captureTabFavicons, readTabFavicons} = globalThis.ArboraTabFavicons;
 
   const settleTime = 10000;        // YU1: 10 seconds after changes settle...
   const uploadInterval = 60000;    // ...and at most once a minute.
@@ -40,7 +41,11 @@
     const file = C.parseSessionFile(text);
     if (!file.header.master) throw new Error(wrongDeviceKey);
     if (!C.matchesSessionKey(file.header, credential)) return null;
-    return D.read(await C.decryptSession(file, credential));
+    const source = await C.decryptSession(file, credential);
+    const document = D.read(source);
+    const icons = readTabFavicons(source, document.windows);
+    if (icons) document.tabFavicons = icons;
+    return document;
   }
 
   const dbg = (event, details) => globalThis.ArboraDebug?.log('sync-' + event, details);
@@ -262,7 +267,8 @@
         const keepBody = previous && connection.lastDigest === digest &&
           previous.header.wrap.keyId === ctx.credential.master.keyId;
         if (!keepBody || !C.usesPassphraseLock(previous.header, ctx.credential)) {
-          const text = keepBody ? C.relockSession(previous, ctx.credential) : await C.encryptSession(document, ctx.credential);
+          const text = keepBody ? C.relockSession(previous, ctx.credential) :
+            await C.encryptSession(await captureTabFavicons(document), ctx.credential);
           await location.write(own.name, text, entries.get(own.name), own.text);
           connection.filename = own.name;
           connection.cipherDigest = await F.sha256Hex(text);
@@ -409,6 +415,7 @@
           const document = text && await readDeviceFile(text, credential);
           others.push({filename, ...(document ? {name: document.info.deviceName, sourceId: document.info.installKey, platform: document.info.platform,
             updated: document.info.modified, tabs: document.info.tabs, windows: document.windows, icons: document.icons ?? {},
+            ...(document.tabFavicons && {tabFavicons: document.tabFavicons}),
             ...(typeof document.treeNameBoldDefault === 'boolean' && {treeNameBoldDefault: document.treeNameBoldDefault})} :
             reason ? {reason} : {passphraseNeeded: true})});
         } catch (error) {

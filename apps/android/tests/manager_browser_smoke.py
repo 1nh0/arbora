@@ -470,10 +470,12 @@ with sync_playwright() as p:
     # Exercise the actual synced preview, restore dialog and on-demand row. Only the remote sync file is synthetic.
     page.add_script_tag(content=(ROOT/'sync-restore.js').read_text())
     page.evaluate("""() => {
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMMIRjnB0ghg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAceyutcl27q+AMAAAAASUVORK5CYII=';
       const remote = {filename:'abcd.arbora', sourceId:'synthetic-install', name:'Synthetic laptop', platform:'windows',
+        tabFavicons:{synthetic:png},
         updated:'2026-11-13T00:00:00Z', icons:{k:{mime:'image/svg+xml',data:'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PHJlY3Qgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiBmaWxsPSIjMmE3Ii8+PC9zdmc+'}},
         windows:[{id:'w1',order:0,active:'a',trees:[{kind:'tree',id:'tree',iconId:'k',color:'#336699',
-          name:'Remote tree',children:[{kind:'tab',id:'a',title:'First remote',url:'https://first.example/'},
+          name:'Remote tree',children:[{kind:'tab',id:'a',title:'First remote',url:'https://first.example/',faviconId:'synthetic'},
           {kind:'folder',id:'empty',name:'Empty remote folder',children:[]},
           {kind:'tab',id:'b',title:'Second remote',url:'https://second.example/'}]}]}]};
       const ordinary = chrome.runtime.sendMessage;
@@ -510,6 +512,12 @@ with sync_playwright() as p:
     expect(page.locator('#syncDevices img.tree-icon-img')).to_have_count(1)
     # ...and its colour on the name, as on Windows (Sync YT4).
     expect(page.locator('#syncDevices .line', has_text='Remote tree')).to_have_css('color', 'rgb(51, 102, 153)')
+    expand_row(page,'Remote tree')
+    first_icon = page.locator('#syncDevices .sync-tab-row', has_text='First remote').locator('img.site-favicon')
+    expect(first_icon).to_have_attribute('src', re.compile(r'^data:image/png;base64,'))
+    first_icon.evaluate('(image) => image.decode()')
+    assert first_icon.evaluate('(image) => image.naturalWidth') == 32
+    expect(page.locator('#syncDevices .sync-tab-row', has_text='Second remote').locator('.icon-fallback')).to_be_visible()
     page.get_by_role('button', name='Restore Remote tree to My Trees').click()
     expect(page.locator('#restoreMode')).to_have_value('add')
     page.get_by_role('dialog').get_by_role('button', name='Restore', exact=True).click()

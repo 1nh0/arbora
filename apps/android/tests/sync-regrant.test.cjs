@@ -54,7 +54,7 @@ test('worker: the dashboard can ask what the worker sees for the folder (PROBE)'
     tabs: {onCreated: hook('tabs'), onUpdated: hook('tabs2')}, tabGroups: {}, alarms: {onAlarm: hook('alarm'), create: async () => {}, clear: async () => {}},
   };
   globalThis.indexedDB = undefined;
-  load(['sync-crypto.js', 'sync-files.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js', 'sync-worker.js']);
+  load(['sync-crypto.js', 'sync-files.js', 'tab-favicons.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js', 'sync-worker.js']);
   const reply = await new Promise(resolve => {
     assert.equal(listeners.message({channel: 'ArboraSyncV1', action: 'PROBE', reason: 'test'},
       {id: 'x', url: 'chrome-extension://x/dashboard.html'}, resolve), true);

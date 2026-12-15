@@ -42,8 +42,10 @@ function syncedNode(node, device, icons, expansion, handlers, folderIconPreferen
   const expanded = node.kind === 'tab' ? undefined : expansion[`${device.filename}:${node.id}`] ?? false;
   const total = countTabs(node.children ?? []);
   const count = node.kind === 'folder' && expanded ? (node.children ?? []).filter(({ kind }) => kind === 'tab').length : total;
+  const favicon = node.kind === 'tab' && device.document?.tabFavicons?.[node.faviconId];
   const item = {
     ...node, id, sourceId: node.id, title, children, count, total,
+    ...(favicon && { syncedFavicon: 'data:image/png;base64,' + favicon }),
     ...(node.kind !== 'tab' && { icon }),
     ...(node.kind === 'tree' && { nameFontWeight: node.nameFontWeight === 'bold' ||
       ((node.nameFontWeight ?? 'default') === 'default' && device.document?.treeNameBoldDefault) ? 'bold' : 'normal' }),
