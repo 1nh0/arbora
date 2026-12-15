@@ -566,6 +566,9 @@ browserTest('SYNC-F01–F05, F07–F16: two Chromium installs share one real syn
           await panelB.locator('.cards .row-tab').filter({ hasText: remoteTitle }).waitFor();
           const secondIdenticalLocalTab = await b.context.newPage();
           await secondIdenticalLocalTab.goto(remoteUrl);
+          // The Views rebuild after the second tab loads; wait for that before checking any View.
+          await until(() => panelB.locator('[data-tab-view="duplicate"] .row-tab').count(), (count) => count === 2,
+            'Duplicate counted the synced tab alongside the two identical local tabs');
           for (const viewName of ['unread', 'duplicate', 'inactive', 'hibernated']) {
             const viewRows = panelB.locator(`[data-tab-view="${viewName}"]`);
             assert.equal(await viewRows.locator('[data-synced-item]').count(), 0, `${viewName} contains a synced item`);
