@@ -33,6 +33,10 @@ Click Arbora's icon in Vivaldi's panel bar. Your open tabs appear in the **Dynam
 
 New tabs that you open from a page land in that page's folder, so a Tree tends to stay tidy once you've set it up.
 
+<img src="docs/images/windows-trees.png" width="320" alt="The Arbora panel in Vivaldi for Windows, with tabs grouped into the Dynamic, Work and AI Trees and nested folders">
+
+*Trees and folders in the Arbora panel.*
+
 ### 4. Set up your session folder
 
 Arbora saves your Trees all the time, but a session folder also keeps a copy as files outside the browser.
@@ -50,6 +54,10 @@ Arbora now keeps a current session file in that folder, plus a safety copy at ea
 2. Click **+**, type a name, choose **All Windows** or **Only This Window**, and click **Save**.
 
 You can also save a single Tree or folder: right-click it and choose **Save Tree** or **Save Folder**. To open a saved session, double-click it in Session Management.
+
+<img src="docs/images/windows-sessions.png" width="320" alt="Session Management in the Arbora panel, listing autosaved sessions with their tab and Tree counts">
+
+*Session Management, with the autosaved sessions.*
 
 ### 6. Back up your settings
 
@@ -100,6 +108,10 @@ Sync shows each device's tabs on your other devices, read-only. Arbora doesn't s
 2. **On the first device:** open **Settings → Sync** (Windows) or **Settings › Sync** (Android), choose the sync folder, and set a passphrase of 16 to 60 characters. On Windows, Arbora uses one passphrase for session files and sync, so if you already set one for your session folder, that's the one to use.
 3. **On each other device:** choose that device's copy of the folder. Once the key file has been copied there, Arbora asks for the same passphrase.
 4. Other devices' tabs appear under **Synced Tabs** on Windows, or on the **☁** page on Android. Tap or click a tab to open it here, or use **Restore** to add a whole device, window, Tree or folder to your own Trees.
+
+<img src="docs/images/windows-synced-tabs.png" width="320" alt="The Synced Tabs section on Windows, showing the Trees and folders of a device named VM 2">
+
+*Another device's tabs under Synced Tabs on Windows.*
 
 On Android, **Settings › Sync › What this phone syncs** chooses whether the phone shares Vivaldi's tab stacks (the default) or your Arbora Trees.
 
