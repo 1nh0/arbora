@@ -749,23 +749,12 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
       }
       const actions = nodeActions(node);
       if (kind === 'folder' || kind === 'tree') actions.save = () => saveSession(kind, id, node.name);
-      // Session change 6: Change Icon… opens the icon picker next to the menu (not Settings).
       if (kind === 'folder' && (folderIconPreferences.arboraFolderFavicons || folderIconPreferences.arboraCustomFolderIcons)) {
-        const setIcon = (mode) => async () => {
-          try {
-            await requestLiveState('set-folder-icon', { id, mode, nativeWindowId: windowId });
-          } catch {
-            showMessage(mode === 'capture' ? "Arbora couldn't capture the active tab's favicon." : "Arbora couldn't change the folder icon.");
-          }
-        };
-        actions.folderIcons = [{ label: 'Default folder icon', run: setIcon(null) }];
-        if (folderIconPreferences.arboraFolderFavicons) actions.folderIcons.push(
-          { label: 'Follow active tab', run: setIcon('follow') },
-          { label: 'Capture current tab favicon', run: setIcon('capture') },
-        );
-        if (folderIconPreferences.arboraCustomFolderIcons) actions.folderIcons.push(
-          { label: 'Custom icon…', run: () => openIconWindow(node, event, showMessage) },
-        );
+        actions.changeIcon = () => openIconWindow(node, event, showMessage, {
+          nativeWindowId: windowId,
+          allowFavicons: folderIconPreferences.arboraFolderFavicons,
+          allowCustom: folderIconPreferences.arboraCustomFolderIcons,
+        });
       }
       if (kind === 'tree') actions.setNameFont = weight => send('set-tree-name-font', id, {weight});
       if (kind === 'tree') actions.changeIcon = () => openIconWindow(node, event, showMessage);

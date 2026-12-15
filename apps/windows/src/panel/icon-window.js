@@ -1,11 +1,6 @@
 import { createIconPicker } from '../shared/icon-picker.js';
-import { readRecentEmoji, readTreeIcons, rememberEmoji } from '../shared/tree-icons.js';
+import { readRecentEmoji, readTreeIcons, rememberEmoji, uploadTreeIcon } from '../shared/tree-icons.js';
 import { requestLiveState } from '../shared/live-client.js';
-
-// Session change 6: Change Icon… on the Tree menu opens the icon picker in a small floating window
-// next to where the menu was, instead of opening Settings. Clicking an icon saves it for that Tree
-// at once (same message as Settings' "Save Tree icon", keeping the Tree's colour) and closes the window.
-// Esc, the × button or a click outside close it without a change. The title bar can be dragged.
 
 let openWindow;
 
@@ -47,14 +42,16 @@ function makeDraggable(dialog, handle) {
   });
 }
 
-export async function openIconWindow(tree, event, showMessage) {
+export async function openIconWindow(tree, event, showMessage, {
+  nativeWindowId, allowFavicons = false, allowCustom = true,
+} = {}) {
   const folder = tree.kind === 'folder';
   openWindow?.close();
   const point = pointFrom(event);
   let icons;
   let recent;
   try {
-    [icons, recent] = await Promise.all([readTreeIcons(), readRecentEmoji()]);
+    if (allowCustom) [icons, recent] = await Promise.all([readTreeIcons(), readRecentEmoji()]);
   } catch {
     showMessage?.("Arbora couldn't read Tree icons.");
     return;
@@ -76,41 +73,101 @@ export async function openIconWindow(tree, event, showMessage) {
   close.addEventListener('click', () => dialog.close());
   title.append(name, close);
 
+  const error = document.createElement('p');
+  error.className = 'icon-window-error';
+  error.setAttribute('role', 'alert');
+
   let saving = false;
-  const picker = createIconPicker({
-    icons,
-    selected: tree.iconId ?? '',
-    recent,
-    async onPick(iconId, icon) {
-      if (saving) return;
-      saving = true;
-      try {
-        if (folder) await requestLiveState('set-folder-icon', { id: tree.id, mode: iconId ? 'custom' : null, iconId });
-        else await requestLiveState('set-tree-appearance', { id: tree.id, iconId: iconId || null, color: tree.color ?? null });
-        if (icon?.type === 'emoji' && iconId.startsWith('emoji-')) await rememberEmoji(icon.text).catch(() => {});
+  async function save(action, failure = "Arbora couldn't save the icon.") {
+    if (saving) return;
+    saving = true;
+    error.textContent = '';
+    try {
+      await action();
+      if (dialog.open) dialog.close();
+    } catch (cause) {
+      error.textContent = cause instanceof RangeError || cause instanceof TypeError ? cause.message : failure;
+      error.scrollIntoView({ block: 'nearest' });
+    } finally {
+      saving = false;
+    }
+  }
+
+  function setIcon(iconId, mode = iconId ? 'custom' : null) {
+    return folder
+      ? requestLiveState('set-folder-icon', { id: tree.id, mode, iconId, nativeWindowId })
+      : requestLiveState('set-tree-appearance', { id: tree.id, iconId: iconId || null, color: tree.color ?? null });
+  }
+
+  dialog.append(title);
+  if (folder) {
+    const choices = document.createElement('div');
+    choices.className = 'icon-window-choices';
+    const add = (label, mode, failure) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.addEventListener('click', () => void save(() => setIcon(null, mode), failure));
+      choices.append(button);
+    };
+    add('Default folder icon', null);
+    if (allowFavicons) {
+      add('Follow active tab', 'follow');
+      add('Capture current tab favicon', 'capture', "Arbora couldn't capture a cached favicon from the active tab.");
+    }
+    dialog.append(choices);
+  }
+
+  let picker;
+  if (allowCustom) {
+    picker = createIconPicker({
+      icons,
+      selected: tree.iconId ?? '',
+      recent,
+      includeDefault: !folder,
+      onPick(iconId, icon) {
+        void save(async () => {
+          await setIcon(iconId);
+          if (icon?.type === 'emoji' && iconId.startsWith('emoji-')) await rememberEmoji(icon.text).catch(() => {});
+        });
+      },
+    });
+    const footer = document.createElement('div');
+    footer.className = 'icon-window-footer';
+    const label = document.createElement('label');
+    label.textContent = 'Upload icon';
+    const upload = document.createElement('input');
+    upload.type = 'file';
+    upload.accept = '.png,.svg,.ico';
+    upload.addEventListener('change', async () => {
+      const [file] = upload.files;
+      upload.value = '';
+      if (!file) return;
+      await save(async () => {
+        const iconId = await uploadTreeIcon(file);
+        picker.setIcons(await readTreeIcons(), iconId);
+        await setIcon(iconId);
+      }, "Arbora couldn't use this icon. Choose a valid PNG, SVG or ICO image.");
+    });
+    label.append(upload);
+    footer.append(label);
+
+    if (!folder) {
+      const settings = document.createElement('a');
+      settings.href = chrome.runtime.getURL('src/settings/settings.html');
+      settings.className = 'ip-settings-link';
+      settings.textContent = 'Set a colour in Settings';
+      settings.addEventListener('click', (click) => {
+        click.preventDefault();
         dialog.close();
-      } catch {
-        showMessage?.("Arbora couldn't save the icon.");
-      } finally {
-        saving = false;
-      }
-    },
-  });
+        void chrome.tabs.create({ url: settings.href });
+      });
+      footer.append(settings);
+    }
+    dialog.append(picker.element, footer);
+  }
 
-  const footer = document.createElement('div');
-  footer.className = 'icon-window-footer';
-  const settings = document.createElement('a');
-  settings.href = '#';
-  settings.className = 'ip-settings-link';
-  settings.textContent = 'Upload icons or set a colour in Settings';
-  settings.addEventListener('click', (click) => {
-    click.preventDefault();
-    dialog.close();
-    void chrome.tabs.create({ url: chrome.runtime.getURL('src/settings/settings.html') });
-  });
-  footer.append(settings);
-
-  dialog.append(title, picker.element, footer);
+  dialog.append(error);
   document.body.append(dialog);
   makeDraggable(dialog, title);
   // A click on the transparent backdrop (outside the window) closes it.
@@ -127,5 +184,5 @@ export async function openIconWindow(tree, event, showMessage) {
   openWindow = dialog;
   dialog.showModal();
   place(dialog, point);
-  picker.focus();
+  picker?.focus();
 }

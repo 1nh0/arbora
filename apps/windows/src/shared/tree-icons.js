@@ -71,6 +71,20 @@ export function saveTreeIcon(label, mime, data) {
   return chrome.storage.local.set({ [id]: { id, label, type: 'image', mime, data } }).then(() => id);
 }
 
+export async function uploadTreeIcon(file) {
+  const mime = iconFileType(file);
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => resolve(reader.result.split(',')[1]), { once: true });
+    reader.addEventListener('error', () => reject(reader.error), { once: true });
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = 'data:' + mime + ';base64,' + data;
+  await image.decode();
+  return saveTreeIcon(file.name, mime, data);
+}
+
 export function copySyncedTreeIcon(key, entry) {
   const preferred = key.startsWith(uploadPrefix) ? key : uploadPrefix + 'synced:' + key;
   return navigator.locks.request('arbora-synced-tree-icons', async () => {

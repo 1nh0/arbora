@@ -83,11 +83,18 @@ test('RM2/RM3: Folder menu has Save Folder; Tree menu has Save Tree and ends wit
   const [{ folderMenu, treeMenu }] = await modules;
   const folder = folderMenu(handlers);
   assert.equal(labels(folder), [
-    'New Tab / New Folder / New Window / Duplicate', '|', 'Reload / Hibernate', '|', 'Rename', '|', 'Move to Folder', '|',
+    'New Tab / New Folder / New Window / Duplicate', '|', 'Reload / Hibernate', '|', 'Rename / Change Icon…', '|', 'Move to Folder', '|',
     'Save All as Bookmark', '|', 'Save Folder', '|', 'Close', '|', 'Expand All Folders / Collapse All Folders',
   ].join(' / '));
   assert.equal(folder.find((entry) => entry?.label === 'Save All as Bookmark').run, undefined);
   assert.equal(typeof folder.find((entry) => entry?.label === 'Save Folder').run, 'function');
+
+  const iconActions = { changeIcon: () => 'changeIcon' };
+  const changeIcon = folderMenu(iconActions).find((entry) => entry?.label === 'Change Icon…');
+  assert.equal(changeIcon.run, iconActions.changeIcon);
+  assert.equal(changeIcon.submenu, undefined);
+  assert.ok(!labels(folderMenu({})).includes('Change Icon…'));
+  assert.ok(!labels(folderMenu(iconActions, { incognito: true })).includes('Change Icon…'));
 
   const toggled = [];
   const tree = treeMenu(handlers, { views, toggleView: (...args) => toggled.push(args) });

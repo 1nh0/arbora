@@ -1,18 +1,8 @@
-import { treeIconSource } from '../panel/icons.js';
 import { requestLiveState } from '../shared/live-client.js';
 import { createIconPicker } from '../shared/icon-picker.js';
 import {
-  iconFileType, readRecentEmoji, readTreeIcons, rememberEmoji, saveTreeIcon, watchTreeIcons,
+  readRecentEmoji, readTreeIcons, rememberEmoji, uploadTreeIcon, watchTreeIcons,
 } from '../shared/tree-icons.js';
-
-function readIcon(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener('load', () => resolve(reader.result.split(',')[1]), { once: true });
-    reader.addEventListener('error', () => reject(reader.error), { once: true });
-    reader.readAsDataURL(file);
-  });
-}
 
 export function setupTreeAppearance(showError) {
   const form = document.querySelector('#tree-style');
@@ -90,13 +80,7 @@ export function setupTreeAppearance(showError) {
     upload.disabled = true;
     status.textContent = '';
     try {
-      const mime = iconFileType(file);
-      const data = await readIcon(file);
-      const image = new Image();
-      image.src = treeIconSource({ type: 'image', mime, data });
-      await image.decode();
-      const label = file.name;
-      const id = await saveTreeIcon(label, mime, data);
+      const id = await uploadTreeIcon(file);
       await refreshIcons(id);
       status.textContent = 'Icon added to the picker.';
     } catch (error) {

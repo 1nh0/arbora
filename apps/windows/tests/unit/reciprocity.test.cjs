@@ -890,6 +890,77 @@ test('YO8: a placeholder tab shows the original title in the Trees, not the page
   assert.equal(node.title, 'Original <b>title</b>');
 });
 
+test('IC2: folder favicons come from the local cache on activation and load completion', async (t) => {
+  async function waitFor(check) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail('The favicon update did not arrive.');
+  }
+
+  const firstPng = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMMIRjnB0ghg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAceyutcl27q+AMAAAAASUVORK5CYII=';
+  const nextPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEn0AAAAASUVORK5CYII=';
+  const genericPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQImWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+  const firstPage = 'https://first.example/';
+  const nextPage = 'https://next.example/';
+  const missingPage = 'https://no-favicon.example/';
+  const defaultPage = 'https://arbora-no-icon.invalid/';
+  const cache = new Map([[firstPage, firstPng], [nextPage, nextPng], [defaultPage, genericPng]]);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const page = url.searchParams.get('pageUrl');
+    requests.push({ endpoint: url.href.split('?')[0], size: url.searchParams.get('size'), page });
+    return new Response(Buffer.from(cache.get(page) ?? genericPng, 'base64'));
+  });
+
+  const { add, browser, model, state, engine, nativeTabs } = await setup();
+  browser.storage.local.get = async () => ({ arboraFolderFavicons: true });
+  add({ id: 2, index: 1, windowId: 1, url: firstPage });
+  await engine.snapshot();
+  const following = model.createFolder('Following');
+  const capture = model.createFolder('Capture here');
+  await state.update(({ windows: [window] }) => {
+    const children = window.trees[0].children;
+    following.children.push(children.pop());
+    children.push(following, capture);
+  });
+  await engine.setFolderIcon(following.id, 'follow', null, 1);
+
+  const folderIcon = async (id) => (await engine.snapshot()).windows[0].trees[0].children
+    .find((node) => node.id === id).folderFavicon;
+  const complete = (url) => {
+    const tab = { ...nativeTabs.get(2), url };
+    nativeTabs.set(2, tab);
+    browser.tabs.onUpdated.emit(2, { status: 'complete' }, tab);
+  };
+
+  nativeTabs.get(1).active = false;
+  nativeTabs.get(2).active = true;
+  browser.tabs.onActivated.emit({ tabId: 2, windowId: 1 });
+  await waitFor(async () => await folderIcon(following.id) === firstPng);
+  await engine.setFolderIcon(capture.id, 'capture', null, 1);
+  assert.equal(await folderIcon(capture.id), firstPng);
+
+  complete(nextPage);
+  await waitFor(async () => await folderIcon(following.id) === nextPng);
+
+  complete(missingPage);
+  await waitFor(() => requests.some(({ page }) => page === missingPage));
+  await assert.rejects(engine.setFolderIcon(capture.id, 'capture', null, 1), /no cached favicon/);
+  assert.equal(await folderIcon(following.id), nextPng);
+  assert.equal(await folderIcon(capture.id), firstPng);
+
+  complete('about:blank');
+  await assert.rejects(engine.setFolderIcon(capture.id, 'capture', null, 1), /no cached favicon/);
+  nativeTabs.get(2).incognito = true;
+  complete('https://private.example/');
+  await assert.rejects(engine.setFolderIcon(capture.id, 'capture', null, 1), /no cached favicon/);
+  assert.ok(requests.every(({ endpoint, size }) =>
+    endpoint === browser.runtime.getURL('/_favicon/') && size === '32'));
+  assert.deepEqual(new Set(requests.map(({ page }) => page)), new Set([firstPage, defaultPage, nextPage, missingPage]));
+});
+
 async function setup({
   state, stored = {}, startupUrl, onError, initialTabs, initialWindows,
   startupQuietMs = 0, startupMaxWaitMs, duringStartup, beforeStartupMatch, unlistedTabIds = new Set(),
