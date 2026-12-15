@@ -100,6 +100,8 @@ More on installing extensions in Vivaldi for Android: [Extensions on Android](ht
 
 The [how-to guide](HOWTO.md) walks through first use on each platform.
 
+You can convert a saved Vivaldi session into Arbora, so you don't have to organise everything again. The [Vivaldi converter guide](Arbora_Vivaldi_Converter_Guide.md) explains how.
+
 ## Updates
 
 Installed CRXs update themselves. They check the `update-feed` pre-release on this repository, which holds `android-updates.xml` and `windows-updates.xml`. Don't delete that release or its tag: every installed copy depends on it.
@@ -140,18 +142,6 @@ Arbora works with its default settings. The settings most people look at first:
 
 - Windows and Android share the first two parts of their version number (for example 0.9) and keep separate patch numbers.
 
-## Licence
-
-Arbora is licensed under [Creative Commons Attribution-NonCommercial-ShareAlike 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (CC BY-NC-SA 4.0). In plain words:
-
-- **See and share:** you may look at, copy, share and change Arbora.
-- **Credit Arbora:** name Arbora and keep the copyright notice.
-- **No commercial use:** you may not use Arbora, or a changed version of it, for commercial purposes.
-- **Same licence:** if you share a changed version, it must use this same licence.
-- **Mark your changes:** say that you changed it, and please add the date of each change.
-
-Because commercial use isn't allowed, Arbora is source-available rather than open source. The full terms are in [LICENSE](LICENSE).
-
 ## Roadmap
 
 What comes next in Arbora's development.
@@ -166,3 +156,15 @@ What comes next in Arbora's development.
 - Sync through Google Drive and OneDrive.
 - An improved design.
 - Bug reports and feature requests from inside the extension.
+
+## Licence
+
+Arbora is licensed under [Creative Commons Attribution-NonCommercial-ShareAlike 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (CC BY-NC-SA 4.0). In plain words:
+
+- **See and share:** you may look at, copy, share and change Arbora.
+- **Credit Arbora:** name Arbora and keep the copyright notice.
+- **No commercial use:** you may not use Arbora, or a changed version of it, for commercial purposes.
+- **Same licence:** if you share a changed version, it must use this same licence.
+- **Mark your changes:** say that you changed it, and please add the date of each change.
+
+Because commercial use isn't allowed, Arbora is source-available rather than open source. The full terms are in [LICENSE](LICENSE).
