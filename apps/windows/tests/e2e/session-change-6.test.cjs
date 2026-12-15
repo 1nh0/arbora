@@ -1,11 +1,13 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { reveal } = require('./expansion.cjs');
 const { browserTest, withExtension } = require('./harness.cjs');
 
 browserTest('Session change 6 Tree icon picker', async () => {
   await withExtension(async ({ panel }) => {
-    await panel.locator('.cards .row-tree').first().waitFor();
+    // #331: windows start collapsed, so open what hides the Tree row before using it.
+    await reveal(panel, panel.locator('.cards .row-tree'));
     const tree = panel.locator('.cards .row-tree').first();
     const title = tree.locator('.row-title');
     const treeId = await tree.getAttribute('data-item-id');
@@ -45,6 +47,7 @@ browserTest('IC2: folder and Tree Change Icon windows support upload and inline 
   await withExtension(async ({ panel }) => {
     await panel.setViewportSize({ width: 430, height: 800 });
     const tree = panel.locator('.cards .row-tree').first();
+    await reveal(panel, tree);
     const menu = panel.locator('.context-menu:not(.submenu):popover-open');
     const dialog = panel.locator('.icon-window[open]');
     const upload = dialog.getByLabel('Upload icon');
@@ -58,6 +61,7 @@ browserTest('IC2: folder and Tree Change Icon windows support upload and inline 
       await panel.evaluate(([arboraFolderFavicons, arboraCustomFolderIcons]) =>
         chrome.storage.local.set({ arboraFolderFavicons, arboraCustomFolderIcons }), [favicons, custom]);
       await panel.reload();
+      await reveal(panel, folder);
     };
     const svg = {
       name: 'synthetic.svg', mimeType: 'image/svg+xml',
