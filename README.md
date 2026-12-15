@@ -6,8 +6,6 @@ Arbora organises your Vivaldi tabs into **Trees** and folders, keeps a history o
 
 New to Arbora? Start with the [how-to guide](HOWTO.md).
 
-<img src="docs/images/windows-trees.png" width="320" alt="The Arbora panel in Vivaldi for Windows, with tabs grouped into the Dynamic, Work and AI Trees and nested folders">
-
 ## About this beta
 
 Arbora is a hobby project that I build with the help of AI tools. A few things to know before you start:
@@ -22,6 +20,14 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 - **Why not publish in Chrome Web Store?** I'd need a dev account, for that I'd need to provide copy of my documents to Google. I don't trust Google to hold a copy of my documents. (https://keepandroidopen.org)
 
 - **If you like it, share it, if you don't, please tell me why**
+
+<p>
+  <img src="docs/images/windows-trees.png" width="250" align="top" alt="The Arbora panel in Vivaldi for Windows, with tabs grouped into the Dynamic, Work and AI Trees and nested folders">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/images/windows-sessions.png" width="250" align="top" alt="Session Management in the Arbora panel, listing autosaved sessions with their tab and Tree counts">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/images/windows-synced-tabs.png" width="250" align="top" alt="The Synced Tabs section on Windows, showing the Trees and folders of a device named VM 2">
+</p>
 
 ## Features
 
