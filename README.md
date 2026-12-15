@@ -163,4 +163,4 @@ Arbora is licensed under [Creative Commons Attribution-NonCommercial-ShareAlike 
 - **Same licence:** if you share a changed version, it must use this same licence.
 - **Mark your changes:** say that you changed it, and please add the date of each change.
 
-Because commercial use isn't allowed, Arbora is source-available rather than open source. The full terms are in [LICENSE](LICENSE.txt).
+Because commercial use isn't allowed, Arbora is source-available rather than open source. The full terms are in [LICENSE](LICENSE).
