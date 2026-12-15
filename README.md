@@ -1,12 +1,12 @@
 # Arbora: tab and session manager for Vivaldi
 
-Arbora organises your Vivaldi tabs into **Trees** and folders, keeps a history of what you closed, and saves your sessions to files you control. It runs on **Vivaldi for Windows** and **Vivaldi for Android**, and can show (sync) your tabs from one device on the other through.
+Arbora organises your Vivaldi tabs into **Trees** and folders, keeps a history of what you closed, and saves your sessions to files you control. It runs on **Vivaldi for Windows** and **Vivaldi for Android**, and can show (sync) your tabs from one device on the other.
 
 > **Public beta.** Arbora is under active development. Read [About this beta](#about-this-beta) and [Beta status and known limits](#beta-status-and-known-limits) before you install it, and keep a backup of your sessions.
 
-This repository hosts the signed Arbora packages (CRX files) their update feed and Arbora's source code.
-
 New to Arbora? Start with the [how-to guide](HOWTO.md).
+
+<img src="docs/images/windows-trees.png" width="320" alt="The Arbora panel in Vivaldi for Windows, with tabs grouped into the Dynamic, Work and AI Trees and nested folders">
 
 ## About this beta
 
@@ -15,11 +15,11 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 - **Replies may take a while.** I may not answer requests right away.
 - **Back up your sessions.** A beta build may lose saved Trees, so export or save your sessions regularly.
 - **Data may not carry over.** Settings or saved data may not move across from one beta version to the next.
-- **No data is sent to me.** Your tabs and sessions stay on your device, and sync writes only to the folder you choose. The only connection Arbora makes is the optional release check, which reads this repository on GitHub.
+- **No data is collected.** Your tabs and sessions stay on your device, and sync writes only to the folder you choose. The only connection Arbora makes is the optional release check, which reads this repository on GitHub.
 - **Provided as is.** Use Arbora at your own risk.
 - **Found a bug or have an idea?** Please [open an issue](https://github.com/1nh0/arbora/issues) on this repository.
 - **Want to contribute?** Open an issue to tell me how you'd like to help.
-- **Why not publish in Chrome Web Store?** I'd need a dev account, for that I'd need to provide copy of my documents to Goggle. I don't trust google to hold a copy of my documents. (https://keepandroidopen.org)
+- **Why not publish in Chrome Web Store?** I'd need a dev account, for that I'd need to provide copy of my documents to Google. I don't trust Google to hold a copy of my documents. (https://keepandroidopen.org)
 
 - **If you like it, share it, if you don't, please tell me why**
 
@@ -69,11 +69,6 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 ## Download
 
 Arbora packages are published as assets on the [Releases page](https://github.com/1nh0/arbora/releases). The newest release is marked **Latest**.
-
-| Platform | File | Extension ID |
-| --- | --- | --- |
-| Windows | `arbora-windows-<version>.crx` | `mffmjpkgilgboojmmabjjpgibadfncfp` |
-| Android | `arbora-android-<version>.crx` | `iaglicopobaebfmlcfhnoaambflpjibb` |
 
 Windows and Android are released separately, so the Latest release may hold only one platform's file. If it has no file for your platform, use the most recent release that does. Each release's notes list the SHA-256 of its files, so you can check your download.
 
@@ -137,8 +132,8 @@ Arbora works with its default settings. The settings most people look at first:
 - On Android, automatic backup to an external folder isn't available. Export your session by hand from **Settings › Storage & backup**.
 - On Android, changing the passphrase, resetting encryption and removing other devices' files aren't available. Do these on Windows.
 - Android can lose access to the sync folder, for example after an update. **Settings › Sync** then offers **Choose sync folder again**.
-- Windows will ask write permission when selecting a folder. After restart it will as permission again, but this time it will have the **Allow every visit** option. If selected Windows won't ask again. 
-- Windows and Android includes a **Diagnostice** (debug) settings tab.
+- Windows will ask write permission when selecting a folder. After restart it will ask permission again, but this time it will have the **Allow every visit** option. If selected Windows won't ask again. 
+- Windows and Android includes a **Diagnostic** (debug) settings tab.
 
 - Windows and Android share the first two parts of their version number (for example 0.9) and keep separate patch numbers.
 
@@ -150,6 +145,7 @@ What comes next in Arbora's development.
 
 1. Bug fixes, before anything else.
 2. Better debugging tools, to find and fix problems faster.
+3. Resolve issues
 
 **Planned, in no particular order**
 
@@ -167,4 +163,4 @@ Arbora is licensed under [Creative Commons Attribution-NonCommercial-ShareAlike 
 - **Same licence:** if you share a changed version, it must use this same licence.
 - **Mark your changes:** say that you changed it, and please add the date of each change.
 
-Because commercial use isn't allowed, Arbora is source-available rather than open source. The full terms are in [LICENSE](LICENSE).
+Because commercial use isn't allowed, Arbora is source-available rather than open source. The full terms are in [LICENSE](LICENSE.txt).
