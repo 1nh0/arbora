@@ -112,8 +112,12 @@ export function createRow(item, { depth = 0, closed = false } = {}) {
   image.alt = '';
   image.draggable = false;
   if (kind === 'tab') {
-    image.src = faviconSource(item.url, item.favIconUrl);
-    image.addEventListener('error', () => { image.src = faviconSource('about:blank'); }, { once: true });
+    image.src = item.syncedFavicon ?? faviconSource(item.url, item.favIconUrl);
+    image.addEventListener('error', () => {
+      const fallback = item.syncedFavicon && image.src === item.syncedFavicon
+        ? faviconSource(item.url) : faviconSource('about:blank');
+      if (image.src !== fallback) image.src = fallback;
+    });
   } else if (item.icon?.type === 'emoji') {
     const emoji = element('span', 'row-icon row-emoji', item.icon.text);
     emoji.setAttribute('aria-hidden', 'true');

@@ -51,6 +51,47 @@ browserTest('unpacked extension starts, renders the Arbora panel shell and stays
   });
 });
 
+browserTest('a synced tab favicon is normalized and renders offline', async () => {
+  await withExtension(async ({ panel }) => {
+    const result = await panel.evaluate(async () => {
+      const { captureTabFavicons } = await import('/src/sync/tab-favicons.js');
+      const { renderSearchList } = await import('/src/panel/tree-layout.js');
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMMIRjnB0ghg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAceyutcl27q+AMAAAAASUVORK5CYII=';
+      const tab = { id: 'synthetic', kind: 'tab', title: 'Synthetic', url: 'https://synthetic.example.test/' };
+      const wire = { info: { fileType: 'current', scope: 'full' }, trees: { windows: [{ trees: [
+        { kind: 'tree', children: [tab] },
+      ] }] } };
+      const requests = [];
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = async (url) => {
+        requests.push(url.href);
+        const bytes = url.searchParams.get('pageUrl') === tab.url
+          ? Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0)) : new Uint8Array(80);
+        return new Response(bytes);
+      };
+      try {
+        await captureTabFavicons(wire);
+        const normalized = wire.tabFavicons?.[tab.faviconId];
+        if (!normalized) throw Error('No favicon exported by native Chromium rasterizer');
+        const target = document.createElement('div');
+        renderSearchList(target, [{ ...tab, syncedFavicon: 'data:image/png;base64,' + normalized }]);
+        const image = target.querySelector('img.row-icon');
+        await image.decode();
+        return { width: image.naturalWidth, height: image.naturalHeight, requests };
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+    assert.equal(result.width, 32);
+    assert.equal(result.height, 32);
+    assert.equal(result.requests.length, 2);
+    assert.ok(result.requests.every((url) => {
+      const request = new URL(url);
+      return request.protocol === 'chrome-extension:' && request.pathname === '/_favicon/';
+    }));
+  });
+});
+
 browserTest('live Trees and folders in an unpacked extension', async (t) => {
   await withExtension((fixture) => treeChecks(t, fixture));
 });

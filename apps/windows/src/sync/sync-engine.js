@@ -7,6 +7,7 @@ import {
   syncDigest, syncDocument,
 } from './sync-files.js';
 import { nextUpload, settleTime, uploadFailure, uploadInterval } from './sync-timing.js';
+import { captureTabFavicons } from './tab-favicons.js';
 
 const sameLock = (key, credential) => key && credential && usesPassphraseLock(keyLock(key), credential);
 const copyInProgress = "Arbora is waiting for the sync key file to finish copying.";
@@ -275,7 +276,7 @@ export function createSyncEngine({
         // --D-- YU1/YLT2: a worker alarm backs up the settle timer. Each attempt
         // builds the current snapshot and uses S1's temporary swap and fresh IVs.
         const text = keepBody ? await rewrapSession(previous, context.credential, context.credential) :
-          await encryptSession(document, context.credential);
+          await encryptSession(await captureTabFavicons(document), context.credential);
         await location.write(own.name, text, entries.get(own.name), own.text);
         connection.filename = own.name;
         connection.cipherDigest = await textDigest(text);

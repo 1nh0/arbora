@@ -138,7 +138,7 @@
   }
 
   // One tree row, built like manager-tree-ui.js row(): twist, icon, label, count, optional action.
-  function row({title, sub = '', icon = '▫', iconSrc = null, favicon = null, depth = 0, open = null, count = null, section = false,
+  function row({title, sub = '', icon = '▫', iconSrc = null, favicon = null, syncedFavicon = null, depth = 0, open = null, count = null, section = false,
     cls = '', label = title, onActivate = null, onToggle = null, action = null, color = null, fontWeight = null}) {
     const r = element('div', 'tree-row' + (section ? ' section' : '') + (cls ? ' ' + cls : ''));
     r.style.setProperty('--depth', String(Math.min(depth, 12)));
@@ -152,11 +152,15 @@
     twist.addEventListener('click', event => { event.stopPropagation(); onToggle?.(); });
     const ico = element('span', 'node-icon');
     const fallback = element('span', 'icon-fallback', icon);
-    const src = iconSrc || faviconUrl(favicon);
+    const localFavicon = faviconUrl(favicon);
+    const src = iconSrc || syncedFavicon || localFavicon;
     if (src) {
       const img = element('img', iconSrc ? 'tree-icon-img' : 'site-favicon');
       img.alt = '';
-      img.addEventListener('error', () => { img.remove(); ico.append(fallback); }, {once: true});
+      img.addEventListener('error', () => {
+        if (syncedFavicon && localFavicon && img.src === syncedFavicon) img.src = localFavicon;
+        else { img.remove(); ico.append(fallback); }
+      });
       img.src = src;
       ico.append(img);
     } else ico.append(fallback);
@@ -345,11 +349,13 @@
     return result;
   }
 
-  function renderNodes(children, container, depth, prefix, selection) {
+  function renderNodes(children, container, depth, prefix, selection, tabFavicons) {
     for (const child of children || []) {
       if (child.kind === 'tab') {
         const title = child.customName || child.title || child.url || 'Untitled';
-        const r = row({title, favicon: child.url, depth, cls: 'sync-tab-row', label: title.slice(0, 80),
+        const icon = tabFavicons?.[child.faviconId];
+        const r = row({title, favicon: child.url, syncedFavicon: icon ? 'data:image/png;base64,' + icon : null,
+          depth, cls: 'sync-tab-row', label: title.slice(0, 80),
           onActivate: () => void openMany([child.url], child.title || 'synced tabs')});
         r.title = child.url ? child.url.slice(0, 200) : '';
         container.append(r);
@@ -363,7 +369,7 @@
           onActivate: () => toggle(key), onToggle: () => toggle(key), action: child.kind === 'tree' ? actions(urls, name, {...selection, treeId:child.id}) : openAllButton(urls, name)}));
         if (open) {
           if (!child.children?.length) box.append(element('p', 'hint', child.kind === 'tree' && child.isDefault ? 'Dynamic is empty.' : 'Empty folder'));
-          renderNodes(child.children, box, depth + 1, prefix, selection);
+          renderNodes(child.children, box, depth + 1, prefix, selection, tabFavicons);
         }
         container.append(box);
       }
@@ -410,7 +416,7 @@
         const several = windows.length > 1;
         windows.forEach((window, index) => {
           const prefix = device.filename + '|';
-          if (!several) { for (const tree of window.trees || []) renderNodes([tree], box, 1, prefix, {filename:device.filename, windowId:window.id}); return; }
+          if (!several) { for (const tree of window.trees || []) renderNodes([tree], box, 1, prefix, {filename:device.filename, windowId:window.id}, device.tabFavicons); return; }
           const windowKey = prefix + 'w:' + window.id;
           const windowUrls = (window.trees || []).flatMap(tree => tabUrls(tree.children));
           const name = window.name || `Window ${index + 1}`;
@@ -419,7 +425,7 @@
           windowBox.append(row({title: name, icon: '🗔', depth: 1, open: windowOpen, count: windowUrls.length,
             cls: 'manager-folder-head sync-window-head', onActivate: () => toggle(windowKey), onToggle: () => toggle(windowKey),
             action: actions(windowUrls, title + ' · ' + name, {filename:device.filename, windowId:window.id})}));
-          if (windowOpen) for (const tree of window.trees || []) renderNodes([tree], windowBox, 2, prefix, {filename:device.filename, windowId:window.id});
+          if (windowOpen) for (const tree of window.trees || []) renderNodes([tree], windowBox, 2, prefix, {filename:device.filename, windowId:window.id}, device.tabFavicons);
           box.append(windowBox);
         });
       }

@@ -9,7 +9,7 @@ const {pathToFileURL} = require('node:url');
 
 const EXT = path.resolve(__dirname, '..');
 const WINDOWS = path.resolve(EXT, '..', 'windows', 'src');
-for (const file of ['sync-crypto.js', 'sync-files.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js']) {
+for (const file of ['sync-crypto.js', 'sync-files.js', 'tab-favicons.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(EXT, file), 'utf8'), {filename: file});
 }
 const C = globalThis.ArboraSyncCrypto;

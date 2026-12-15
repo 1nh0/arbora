@@ -9,7 +9,7 @@ const {pathToFileURL} = require('node:url');
 
 const EXT = path.resolve(__dirname, '..');
 const WINDOWS = path.resolve(EXT, '..', 'windows', 'src');
-for (const file of ['sync-crypto.js', 'sync-files.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js']) {
+for (const file of ['sync-crypto.js', 'sync-files.js', 'tab-favicons.js', 'sync-document.js', 'sync-location.js', 'sync-store.js', 'sync-engine.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(EXT, file), 'utf8'), {filename: file});
 }
 const C = globalThis.ArboraSyncCrypto;
@@ -257,6 +257,41 @@ test('engine: a second phone joins with the passphrase and sees the first phone\
   // The first phone sees the second after its next check.
   await a.engine.check();
   assert.equal((await a.engine.view({devices: true})).devices.length, 1);
+});
+
+test('a Windows sync file renders validated tab icons on Android without changing the base reader', async () => {
+  const folder = fakeFolder();
+  const receiver = phone(folder);
+  await receiver.join(setup);
+  const {encryptSession} = await import(pathToFileURL(path.join(WINDOWS, 'shared/session-crypto.js')));
+  const {captureTabFavicons} = await import(pathToFileURL(path.join(WINDOWS, 'sync/tab-favicons.js')));
+  const credential = await receiver.store.credential();
+  const doc = D.build(live([tab(1, 0), tab(2, 1, {url: 'about:blank'})]), {
+    deviceId:'abcd', deviceName:'Synthetic sender', installKey:btoa('s'.repeat(16)), appVersion:'0.9.9',
+  });
+  doc.info.platform = 'windows';
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMMIRjnB0ghg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAceyutcl27q+AMAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const androidWrite = await globalThis.ArboraTabFavicons.captureTabFavicons(structuredClone(doc), async () => png);
+  await captureTabFavicons(doc, async () => png);
+  assert.deepEqual(androidWrite, doc, 'Windows and Android write the same optional fields');
+  const id = doc.trees.windows[0].trees[0].children[0].faviconId;
+  const bad = 'f'.repeat(64);
+  doc.trees.windows[0].trees[0].children[1].faviconId = bad;
+  doc.tabFavicons[bad] = 'not a PNG';
+
+  folder.set('abcd.arbora', await encryptSession(doc, credential));
+  await receiver.engine.check();
+  const {devices} = await receiver.engine.view({devices:true});
+  const record = devices.find(device => device.filename === 'abcd.arbora');
+  assert.deepEqual(record.tabFavicons, {[id]:png.toString('base64')});
+  assert.deepEqual(record.windows[0].trees[0].children.map(tab => tab.faviconId), [id, undefined]);
+  const base = D.read(doc);
+  assert.equal(base.info.tabs, 2);
+  assert.equal(base.tabFavicons, undefined);
+  assert.ok(base.windows[0].trees[0].children.every(tab => tab.faviconId === undefined));
 });
 
 test('engine: a changed passphrase lock is followed; Reset encryption asks for the new passphrase', async () => {

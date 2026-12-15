@@ -7,7 +7,7 @@ import argparse
 from zipfile import ZipFile,ZipInfo,ZIP_DEFLATED
 ROOT=Path(__file__).resolve().parents[1]
 SRC=ROOT/'apps/android'
-REQUIRED=['manifest.json','background.js','dashboard.html','dashboard.css','dashboard.js','release-notices.js','arbora-session-core.global.js','manager-session-model.js','manager-session-runtime.js','manager-session-store.js','manager-session-service.js','manager-background.js','manager-ui.js','manager-tree-ui.js','sync-crypto.js','sync-files.js','sync-document.js','sync-location.js','sync-store.js','sync-engine.js','sync-restore.js','same-page.js','sync-worker.js','sync-ui.js','debug-log.js','tab-journal.js','sync.css','quick-popup.html','quick-popup.css','quick-popup.js','icons/icon16.png','icons/icon32.png','icons/icon48.png','icons/icon128.png',*[f'icons/trees/{name}.svg' for name in ('bookmark','briefcase','globe','home','star')]]
+REQUIRED=['manifest.json','background.js','dashboard.html','dashboard.css','dashboard.js','release-notices.js','arbora-session-core.global.js','manager-session-model.js','manager-session-runtime.js','manager-session-store.js','manager-session-service.js','manager-background.js','manager-ui.js','manager-tree-ui.js','sync-crypto.js','sync-files.js','tab-favicons.js','sync-document.js','sync-location.js','sync-store.js','sync-engine.js','sync-restore.js','same-page.js','sync-worker.js','sync-ui.js','debug-log.js','tab-journal.js','sync.css','quick-popup.html','quick-popup.css','quick-popup.js','icons/icon16.png','icons/icon32.png','icons/icon48.png','icons/icon128.png',*[f'icons/trees/{name}.svg' for name in ('bookmark','briefcase','globe','home','star')]]
 def build(check=False, out_dir=None):
     for file in REQUIRED:
         assert (SRC/file).is_file(),f'Missing Android source {file}'
