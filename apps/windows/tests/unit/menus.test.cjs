@@ -99,7 +99,7 @@ test('RM2/RM3: Folder menu has Save Folder; Tree menu has Save Tree and ends wit
   const toggled = [];
   const tree = treeMenu(handlers, { views, toggleView: (...args) => toggled.push(args) });
   assert.equal(labels(tree), [
-    'New Tab / New Folder / New Tree / New Window', '|', 'Reload / Hibernate', '|', 'Rename / Tree name font / Change Icon…', '|', 'Save All as Bookmark', '|',
+    'New Tab / New Folder / New Tree / New Window', '|', 'Reload / Hibernate', '|', 'Rename / Tree name font / Tree name style / Change Icon…', '|', 'Save All as Bookmark', '|',
     'Save Tree', '|', 'Close', '|', 'Expand All Folders / Collapse All Folders', '|', 'Views',
   ].join(' / '));
   const last = tree.at(-1);

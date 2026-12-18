@@ -670,17 +670,19 @@ test('CLOSE_TABS closes several saved tabs: open ones in the browser too; all mo
   assert.equal(out.session.activeTabs.length, before.session.activeTabs.length - 2);
 });
 
-test('hibernated tabs are reported, and WAKE_TABS reloads them without activating', async () => {
-  const env = browser({tabs: [nativeTab(1), nativeTab(2, {discarded: true})]});
-  const svc = env.worker();
-  const state = await svc.state();
-  assert.equal(state.hibernated.length, 1);
-  await assert.rejects(svc.command({type: 'WAKE_TABS', tabIds: state.hibernated}), /Confirm/);
-  const out = await svc.command({type: 'WAKE_TABS', tabIds: state.hibernated, confirmed: true});
-  assert.deepEqual(out.result, {woken: 1});
-  assert.deepEqual(env.calls.reload, [2]);
-  assert.deepEqual(env.calls.update, [], 'nothing was activated');
-  assert.deepEqual(out.hibernated, []);
+test('a new folder goes just below the chosen tab or folder, keeps that place after a restart, and nothing else moves', async () => {
+  const env = browser({tabs: [nativeTab(1), nativeTab(2), nativeTab(3)]});
+  let svc = env.worker();
+  const {session} = await svc.state();
+  const ids = session.activeTabs.map(t => t.id), inbox = session.inboxId;
+  const first = (await svc.command({type: 'CREATE_FOLDER', name: 'A', parentId: inbox, afterId: ids[0]})).result.folderId;
+  const second = (await svc.command({type: 'CREATE_FOLDER', name: 'B', parentId: inbox, afterId: first})).result.folderId;
+  svc = env.worker();
+  const after = await svc.state();
+  assert.deepEqual(after.session.mixedOrder.find(e => e.folderId === inbox).children, [ids[0], first, second, ids[1], ids[2]]);
+  assert.deepEqual(after.session.activeTabs.map(t => [t.id, t.folderId]), ids.map(id => [id, inbox]), 'the tab itself isn’t moved');
+  assert.deepEqual(after.session.folders.filter(f => f.parentId === inbox).sort((a, b) => a.order - b.order).map(f => f.name), ['A', 'B']);
+  await assert.rejects(svc.command({type: 'CREATE_FOLDER', name: 'C', parentId: first, afterId: ids[0]}), /moved/);
 });
 
 test('active marker uses the linked logical tab and folder icons survive a worker restart', async () => {
@@ -844,4 +846,28 @@ test('Speed Dial default landing elsewhere must not bind unrelated page or retry
  assert.equal(out.result.openFailed,true);assert.match(out.result.openError,/did not report Speed Dial/);
  assert.equal(out.links[id],'unlinked');assert.equal(env.storage[Store.KEY].runtime.pendingNativeOpen,true);
  assert.equal(env.calls.create.length,1);
+});
+
+test('16: Delete takes a Tree with only empty folders; 18: closed tabs are deleted one, several or all', async () => {
+  const env = browser({tabs: [nativeTab(1), nativeTab(2), nativeTab(3)]});
+  const svc = env.worker();
+  const start = await svc.state();
+  const tree = (await svc.command({type: 'CREATE_FOLDER', name: 'T', parentId: null})).result.folderId;
+  const a = (await svc.command({type: 'CREATE_FOLDER', name: 'A', parentId: tree})).result.folderId;
+  await svc.command({type: 'CREATE_FOLDER', name: 'B', parentId: a});
+  const [t1, t2, t3] = start.session.activeTabs.map(t => t.id);
+  await svc.command({type: 'MOVE_TABS', tabIds: [t1], folderId: a});
+  await assert.rejects(svc.command({type: 'DELETE_EMPTY_FOLDER', folderId: tree}), /tabs first/, 'a tab inside refuses');
+  await svc.command({type: 'MOVE_TABS', tabIds: [t1], folderId: start.session.inboxId});
+  let out = await svc.command({type: 'DELETE_EMPTY_FOLDER', folderId: tree});
+  assert.equal(out.session.folders.some(f => ['T', 'A', 'B'].includes(f.name)), false, 'the Tree goes with its empty folders');
+  for (const id of [t1, t2, t3]) await svc.command({type: 'CLOSE_TAB', tabId: id, confirmed: true});
+  assert.equal((await svc.state()).session.closedTabs.length, 3);
+  await assert.rejects(svc.command({type: 'DELETE_CLOSED', ids: []}), /Choose/);
+  out = await svc.command({type: 'DELETE_CLOSED', ids: [t2]});
+  assert.equal(out.result.deleted, 1);
+  assert.deepEqual(out.session.closedTabs.map(t => t.id).sort(), [t1, t3].sort());
+  out = await svc.command({type: 'DELETE_CLOSED', all: true});
+  assert.equal(out.session.closedTabs.length, 0);
+  assert.equal(out.session.activeTabs.length, 0, 'saved tabs are not touched');
 });

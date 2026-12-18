@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Arbora sync</title>
+<link rel="icon" href="icons/icon32.png"><link rel="stylesheet" href="dashboard.css">
+<script src="theme.js"></script>
+</head><body>
+<!-- Asks for the sync folder for the pop-up, which Vivaldi closes before it can take the answer.
+     Then it stays open: Vivaldi takes the access away when no Arbora tab is open. -->
+<main id="access">
+ <img src="icons/icon128.png" alt="" width="64" height="64">
+ <h1 id="accessTitle">Access to the sync folder</h1>
+ <p id="accessText" role="status" aria-live="polite">One moment…</p>
+ <form id="accessForm" class="hidden" autocomplete="off">
+  <label class="field">Passphrase <input id="accessPassphrase" type="password" autocomplete="off" spellcheck="false"></label>
+  <label class="field" id="accessRepeatLabel">Repeat passphrase <input id="accessRepeat" type="password" autocomplete="off" spellcheck="false"></label>
+  <p id="accessNote" class="text hidden">If you forget it, nobody can recover your synced files. Use a password manager to keep it.</p>
+  <button class="wide-button" type="submit">Continue</button>
+ </form>
+ <button id="accessGo" class="wide-button hidden" type="button"></button>
+ <button id="accessChoose" class="wide-button plain hidden" type="button">Choose the folder again</button>
+ <button id="accessCancel" class="wide-button plain" type="button">Cancel</button>
+</main>
+<script src="debug-log.js"></script>
+<script src="sync-crypto.js"></script>
+<script src="sync-files.js"></script>
+<script src="sync-location.js"></script>
+<script src="sync-store.js"></script>
+<script src="access.js"></script>
+</body></html>

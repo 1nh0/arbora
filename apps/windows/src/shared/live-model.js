@@ -127,6 +127,7 @@ export function copyLiveState(state, previous = state) {
   return {
     windows,
     ...(Object.hasOwn(state, 'treeNameBoldDefault') && { treeNameBoldDefault: flag(state.treeNameBoldDefault) }),
+    ...(Object.hasOwn(state, 'treeNameItalicDefault') && { treeNameItalicDefault: flag(state.treeNameItalicDefault) }),
     closed: { expanded: flag(closed.expanded), groups: copyList(closed.groups, (group) => copyClosedGroup(group, windows)) },
     viewExpanded: {
       unread: flag(viewExpanded.unread), duplicate: flag(viewExpanded.duplicate),
@@ -165,6 +166,10 @@ function copyNode(node, depth, ids, openTabs) {
       if (node.nameFontWeight !== undefined) {
         if (!['default', 'bold', 'normal'].includes(node.nameFontWeight)) throw new TypeError('Invalid Tree name font.');
         copy.nameFontWeight = node.nameFontWeight;
+      }
+      if (node.nameFontStyle !== undefined) {
+        if (!['default', 'italic', 'normal'].includes(node.nameFontStyle)) throw new TypeError('Invalid Tree name font.');
+        copy.nameFontStyle = node.nameFontStyle;
       }
       copy.isDefault = flag(node.isDefault);
       copy.iconId = nullableString(node.iconId);

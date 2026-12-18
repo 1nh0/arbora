@@ -257,12 +257,12 @@ test('ED5 / ED9 / ED11 menus: Excluded is a tick, Delete only when excluded, Win
   const excluded = editTabMenu(a, { excluded: true, allowPrivate: true });
   assert.equal(excluded.find((entry) => entry?.label === 'Excluded').checked, true);
   assert.ok(labels(excluded).includes('Delete'));
-  assert.deepEqual(labels(excluded[1].submenu), ['Open Link in New Tab', 'Open Link in Background Tab',
+  assert.deepEqual(labels(excluded[1].submenu), ['Open in Dynamic', 'Open Link in New Tab', 'Open Link in Background Tab',
     '---', 'Open in New Window', 'Open in New Private Window']);
   assert.ok(!labels(editTabMenu(a)[1].submenu).includes('Open in New Private Window'), 'PW8');
   assert.ok(!labels(editTabMenu(a)).some((label) => ['Pin', 'New Workspace'].includes(label)));
   assert.equal(editFolderMenu(a, { isDefault: true }).find((entry) => entry?.label === 'Rename').run, undefined);
-  assert.deepEqual(labels(editFolderMenu(a, { excluded: true })), ['New Window', '---', 'Rename', '---', 'Excluded', 'Delete', '---',
+  assert.deepEqual(labels(editFolderMenu(a, { excluded: true })), ['Add to my Trees', 'New Window', '---', 'Rename', '---', 'Excluded', 'Delete', '---',
     'Expand All Folders', 'Collapse All Folders']);
   assert.deepEqual(labels(editWindowMenu(a)), ['Excluded']);
   assert.deepEqual(labels(editWindowMenu(a, { excluded: true })), ['Excluded', '---', 'Delete']);
@@ -392,4 +392,15 @@ test('ED11: after a reconnect the panel claims its Edit view again and closes it
   assert.equal(refusals.length, 1);
   assert.equal(await reclaimEdit(dropped, null, () => assert.fail()), true, 'no Edit view open: nothing to claim');
   delete globalThis.chrome;
+});
+
+test('5: in the Edit view a Tree is added to my Trees, a folder asks where, a tab opens in Dynamic', async () => {
+  const { editFolderMenu, editTabMenu } = await import('../../src/panel/context-menus.js');
+  const labels = (entries) => entries.map((entry) => entry?.label ?? '---');
+  const a = { openHere() {}, newWindow() {} };
+  assert.equal(labels(editFolderMenu(a, { kind: 'tree' }))[0], 'Add to my Trees');
+  assert.equal(labels(editFolderMenu(a, { kind: 'folder' }))[0], 'Add to a Tree…');
+  assert.equal(labels(editFolderMenu(a, { isDefault: true }))[0], 'New Window', 'the Window row has no Add');
+  assert.equal(labels(editFolderMenu({ newWindow() {} }, { kind: 'tree' }))[0], 'New Window', 'no Add without the action');
+  assert.equal(editTabMenu(a)[1].submenu[0].label, 'Open in Dynamic');
 });

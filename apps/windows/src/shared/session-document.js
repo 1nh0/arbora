@@ -95,6 +95,10 @@ function copyNode(node, depth, kinds, icon, closed, seen, tabs) {
         if (!['default', 'bold', 'normal'].includes(node.nameFontWeight)) fail();
         copy.nameFontWeight = node.nameFontWeight;
       }
+      if (node.nameFontStyle !== undefined) {
+        if (!['default', 'italic', 'normal'].includes(node.nameFontStyle)) fail();
+        copy.nameFontStyle = node.nameFontStyle;
+      }
       copy.isDefault = boolean(node.isDefault);
       copy.iconId = icon(node.iconId);
       copy.color = nullable(node.color, (value) => /^#[\da-f]{6}$/i.test(string(value)) ? value : fail());
@@ -177,6 +181,7 @@ export function readSessionDocument(document, { sync = false } = {}) {
   if (Object.keys(counts).some((key) => !Number.isSafeInteger(summary[key]) || summary[key] < 0)) fail();
   const result = {
     ...(Object.hasOwn(document, 'treeNameBoldDefault') && { treeNameBoldDefault: boolean(document.treeNameBoldDefault) }),
+    ...(Object.hasOwn(document, 'treeNameItalicDefault') && { treeNameItalicDefault: boolean(document.treeNameItalicDefault) }),
     info: { ...info, summary: counts },
     trees: { windows },
     icons,
@@ -276,6 +281,7 @@ export async function buildSessionDocument(state, info, device, loadIcons = read
   const { deviceId, deviceName, installKey, appVersion } = device;
   const file = {
     ...(Object.hasOwn(state, 'treeNameBoldDefault') && { treeNameBoldDefault: state.treeNameBoldDefault }),
+    ...(Object.hasOwn(state, 'treeNameItalicDefault') && { treeNameItalicDefault: state.treeNameItalicDefault }),
     info: {
       name: '', scope: 'full', sessionId: crypto.randomUUID(), parentId: null,
       created: now, modified: now, trashed: null, order: null,

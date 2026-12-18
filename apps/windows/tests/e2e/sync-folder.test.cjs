@@ -1089,6 +1089,18 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
     }
     return [];
   };
+  // 5: a synced tab goes to Dynamic; a folder goes into the Tree or folder the user picks (here Dynamic).
+  const dynamicTabs = ({ trees }) => trees.find(({ isDefault }) => isDefault)?.children ?? [];
+  const lastInDynamic = (window) => dynamicTabs(window).at(-1);
+  const addToDynamic = async () => {
+    const picker = panel.locator('dialog.move-picker');
+    await picker.waitFor({ timeout: 5000 });
+    const label = await picker.getAttribute('aria-label');
+    await picker.locator('.row-tree .row-title').first().click();
+    await picker.getByRole('button', { name: 'Add', exact: true }).click();
+    await picker.waitFor({ state: 'detached', timeout: 5000 });
+    return label;
+  };
   const urls = (nodes) => nodes.flatMap((node) => node.kind === 'tab' ? [node.url] : urls(node.children));
   const nativeUrl = ({ url, pendingUrl }) => url || pendingUrl;
   // Headless Chromium reports every tab as visible, so a pending placeholder would open its page by itself. In
@@ -1168,24 +1180,25 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
     // #331: synced windows, Trees and folders start collapsed.
     await expandSynced(panel);
 
-    await t.test('SYNC-O01: a synced tab opens directly below the active tab, active and read', async () => {
+    await t.test('SYNC-O01: a synced tab opens at the end of Dynamic, active and read (5)', async () => {
       await tabRow(single).dblclick();
       const [native] = await openedAfter([single.url]);
       assert.equal(native.active, true);
-      const result = await localLayout((window, anchorId) => below(window, anchorId)[0]?.url === single.url,
-        'The synced tab was not directly below the local active row');
-      const [opened] = below(result.window, result.anchorId);
+      const result = await localLayout((window) => lastInDynamic(window)?.url === single.url,
+        'The synced tab was not the last row in Dynamic');
+      const opened = lastInDynamic(result.window);
       assert.equal(result.window.active, opened.id);
       assert.equal(opened.unread, false);
     });
 
-    await t.test('SYNC-O02: a folder opens below the active tab with ordered contents, first loaded and the rest hibernated and unread', async () => {
+    await t.test('SYNC-O02: a folder asks where, goes there with ordered contents, first loaded and the rest hibernated and unread', async () => {
       const before = (await readDiscards()).length;
       await makeActive();
       await selectMenu(folderRow, 'Open');
-      const result = await localLayout((window, anchorId) => below(window, anchorId)[0]?.name === group.name,
-        'The synced folder was not directly below the active row');
-      const [opened] = below(result.window, result.anchorId);
+      assert.equal(await addToDynamic(), `Add "${group.name}" to…`);
+      const result = await localLayout((window) => lastInDynamic(window)?.name === group.name,
+        'The synced folder was not the last item in Dynamic');
+      const opened = lastInDynamic(result.window);
       assert.equal(opened.kind, 'folder');
       assert.deepEqual(opened.children.map(({ kind }) => kind), ['tab', 'folder', 'tab']);
       assert.equal(opened.children[1].name, nested.name);
@@ -1282,22 +1295,22 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
       await selectMenu(tabRow(third), 'Open 2 Tabs');
       const selected = await openedAfter([first.url, third.url]);
       assert.deepEqual(selected.map(({ active, discarded }) => [active, discarded]), [[true, false], [false, false]]);
-      const ordered = await localLayout((window, anchorId) => below(window, anchorId)[1]?.url === third.url,
-        'Selected tabs were not inserted in tree order');
-      assert.deepEqual(below(ordered.window, ordered.anchorId).slice(0, 2).map(({ url }) => url), [first.url, third.url]);
+      const ordered = await localLayout((window) => lastInDynamic(window)?.url === third.url,
+        'Selected tabs were not added to Dynamic in tree order');
+      assert.deepEqual(dynamicTabs(ordered.window).slice(-2).map(({ url }) => url), [first.url, third.url]);
       await makeActive();
       await tabRow(last).click({ button: 'middle' });
       const [background] = await openedAfter([last.url]);
       assert.equal(background.active, false);
       assert.equal(background.discarded, false);
-      const result = await localLayout((window, anchorId) => below(window, anchorId)[0]?.url === last.url,
-        'Middle-click did not insert the synced tab below the active row');
-      const [opened] = below(result.window, result.anchorId);
+      const result = await localLayout((window) => lastInDynamic(window)?.url === last.url,
+        'Middle-click did not add the synced tab to Dynamic');
+      const opened = lastInDynamic(result.window);
       assert.equal(result.window.active, result.anchorId);
       assert.equal(opened.unread, true);
       await panel.evaluate((id) => chrome.tabs.update(id, { active: true }), background.id);
       const activated = await localLayout((window) => window.active === opened.id, 'Background tab activation was not recorded');
-      assert.equal(below(activated.window, result.anchorId)[0].unread, false);
+      assert.equal(lastInDynamic(activated.window).unread, false);
       assert.deepEqual(await readDiscards(), before);
     });
 
@@ -1390,6 +1403,7 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
       const before = (await readDiscards()).length;
       const placeholderPage = `chrome-extension://${new URL(panel.url()).host}/src/placeholder/placeholder.html`;
       await selectMenu(row('folder', blocked.name), 'Open');
+      await addToDynamic();
       const opened = await until(localTabs, (tabs) => {
         const offset = tabs.findIndex(({ id }) => id === local.id) + 1;
         return cantOpen.every((_, index) => nativeUrl(tabs[offset + index] ?? {}).startsWith(placeholderPage + '?') &&
@@ -1403,17 +1417,17 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
       }), cantOpen.map(({ title, url }) => [title, url]));
       await assertNotDiscarded(placeholders, before);
       assert.equal(await panel.locator('[role="status"]:visible').filter({ hasText: /couldn't open/ }).count(), 0);
-      const result = await localLayout((window, anchorId) => below(window, anchorId)[0]?.name === blocked.name,
-        'The folder of placeholder tabs was not directly below the active row');
-      const [copied] = below(result.window, result.anchorId);
+      const result = await localLayout((window) => lastInDynamic(window)?.name === blocked.name,
+        'The folder of placeholder tabs was not the last item in Dynamic');
+      const copied = lastInDynamic(result.window);
       assert.equal(copied.children.length, cantOpen.length, 'no tab is skipped');
       for (const [index, node] of copied.children.entries()) {
         await panel.locator(`.cards [data-item-id="${node.id}"]`).waitFor({ timeout: 5000 });
-        await until(() => readLayout(local.windowId), ({ window }) => urls([below(window, result.anchorId)[0]])[index]?.startsWith(placeholderPage + '?'),
+        await until(() => readLayout(local.windowId), ({ window }) => urls([lastInDynamic(window)])[index]?.startsWith(placeholderPage + '?'),
           'The Tree row did not follow the placeholder address');
       }
       const final = await readLayout(local.windowId);
-      assert.deepEqual(below(final.window, final.anchorId)[0].children.map(({ title }) => title), cantOpen.map(({ title }) => title));
+      assert.deepEqual(lastInDynamic(final.window).children.map(({ title }) => title), cantOpen.map(({ title }) => title));
     });
 
     await t.test('SYNC-O11: a third install opens the original address from a synced placeholder', async () => {

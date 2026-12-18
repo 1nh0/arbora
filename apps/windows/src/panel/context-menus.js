@@ -84,7 +84,7 @@ export function folderMenu(a, { incognito = false } = {}) {
 }
 
 // RM3: a Tree. The Default Tree can't be renamed (DT4) and has no Close item (DT7).
-export function treeMenu(a, { isDefault = false, views, toggleView, incognito = false, syncConnected = false, nameFontWeight = 'default' }) {
+export function treeMenu(a, { isDefault = false, views, toggleView, incognito = false, syncConnected = false, nameFontWeight = 'default', nameFontStyle = 'default' }) {
   return [
     { label: 'New Tab', accessKey: 'N', run: a.newTab },
     { label: 'New Folder', accessKey: 'F', run: a.newFolder },
@@ -97,6 +97,8 @@ export function treeMenu(a, { isDefault = false, views, toggleView, incognito = 
     { label: 'Rename', accessKey: 'E', run: isDefault ? undefined : a.rename },
     { label: 'Tree name font', accessKey: 'O', submenu: [['Use default', 'default', 'U'], ['Bold', 'bold', 'B'], ['Normal', 'normal', 'N']].map(([label, weight, accessKey]) =>
       ({ label, accessKey, checked: nameFontWeight === weight, run: a.setNameFont && (() => a.setNameFont(weight)) })) },
+    { label: 'Tree name style', accessKey: 'Y', submenu: [['Use default', 'default', 'U'], ['Italic', 'italic', 'I'], ['Normal', 'normal', 'N']].map(([label, style, accessKey]) =>
+      ({ label, accessKey, checked: nameFontStyle === style, run: a.setNameStyle && (() => a.setNameStyle(style)) })) },
     // Session change 6: Change Icon opens the Tree icon picker in a floating window (not in private windows, PW10).
     ...(incognito ? [] : [{ label: 'Change Icon…', accessKey: 'I', run: a.changeIcon }]),
     ...(incognito ? [] : [null, placeholder('Save All as Bookmark', 'S'), null, saveEntry('Save Tree', 'A', a.save)]),
@@ -284,6 +286,8 @@ export function editTabMenu(a, { excluded = false, allowPrivate = false, trashed
       label: 'Open Link', accessKey: 'L',
       submenu: [
         // ED5: Open Link in Active Tab removed — owner decision #89 (2b), doc to be updated
+        // 5: a tab from a session goes to Dynamic.
+        ...(a.openHere ? [{ label: 'Open in Dynamic', accessKey: 'D', run: a.openHere }] : []),
         { label: 'Open Link in New Tab', accessKey: 'N', run: a.openTab },
         { label: 'Open Link in Background Tab', accessKey: 'B', run: a.openBackground },
         null,
@@ -310,6 +314,8 @@ export function editTabMenu(a, { excluded = false, allowPrivate = false, trashed
 // ED9: a folder, a Tree or the Window row (the Default Tree: Rename greyed, DT4) in the Edit view.
 export function editFolderMenu(a, { excluded = false, isDefault = false, kind } = {}) {
   return [
+    // 5: a Tree opens in this window, a folder asks where.
+    ...(a.openHere && !isDefault ? [{ label: kind === 'folder' ? 'Add to a Tree…' : 'Add to my Trees', accessKey: 'O', run: a.openHere }] : []),
     { label: 'New Window', accessKey: 'W', run: a.newWindow },
     null,
     { label: 'Rename', accessKey: 'R', run: isDefault ? undefined : a.rename },

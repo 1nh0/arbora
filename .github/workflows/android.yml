@@ -39,8 +39,6 @@ jobs:
           name: arbora-android-test-results
           path: |
             artifacts/screenshots/tab-tree-android-*.png
-            artifacts/screenshots/manager-runtime/*.png
-            artifacts/screenshots/manager-runtime/results.json
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload Android extension

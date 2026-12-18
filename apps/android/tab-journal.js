@@ -445,7 +445,6 @@
     const selectAllFiles = document.getElementById('diagFilesSelectAll');
     const bulkDownload = document.getElementById('diagFilesDownloadSelected');
     const bulkDelete = document.getElementById('diagFilesDeleteSelected');
-    const selectedCount = document.getElementById('diagFilesSelectedCount');
     const totalCount = document.getElementById('diagFilesTotalCount');
     let fileCountState = 'pending';
     const selectedFiles = new Set();
@@ -461,12 +460,12 @@
       }
       if (bulkDownload) bulkDownload.disabled = disabled || !selectedFiles.size;
       if (bulkDelete) bulkDelete.disabled = disabled || !selectedFiles.size;
-      if (selectedCount) selectedCount.textContent = selectedFiles.size + ' selected';
       if (totalCount) {
         const journals=files.filter(entry=>entry.name.startsWith('journal-')).length;
         const debugs=files.filter(entry=>entry.name.startsWith('debug-')).length;
         totalCount.textContent = fileCountState === 'pending' ? 'Counting saved log files…' :
           fileCountState === 'unavailable' ? 'Saved log file count unavailable.' :
+          selectedFiles.size ? selectedFiles.size + ' of ' + files.length + ' selected' :
           files.length + ' saved log file' + (files.length===1?'':'s') + ' · ' + journals + ' journal · ' + debugs + ' debug';
       }
       for (const input of fileList?.querySelectorAll('input,button') || []) {
@@ -485,7 +484,7 @@
       files = files.filter(file => file.name !== entry.name);
       selectedFiles.delete(entry.name);
       for (const input of fileList.querySelectorAll('input[data-log-name]')) {
-        if (input.dataset.logName === entry.name) input.closest?.('.diag-file-row')?.remove();
+        if (input.dataset.logName === entry.name) input.closest?.('.row')?.remove();
       }
       updateFileControls();
     }
@@ -511,33 +510,21 @@
       fileStatus.textContent = result.reason ? 'Logs folder unavailable: ' + String(result.reason).replace(/-/g, ' ') :
         files.length ? '' : 'No saved diagnostic logs.';
       for (const entry of files) {
-        const line = document.createElement('div'); line.className = 'diag-file-row';
+        const line = document.createElement('label'); line.className = 'row pick';
         const check = document.createElement('input');check.type = 'checkbox';check.dataset.logName = entry.name;
         check.setAttribute('aria-label','Select ' + entry.name);
         check.addEventListener('change', () => {
           if (check.checked) selectedFiles.add(entry.name); else selectedFiles.delete(entry.name);
           updateFileControls();
         });
-        const name = document.createElement('span');
-        name.className = 'diag-file-name'; name.textContent = entry.name;
-        const date = document.createElement('small'); date.textContent = new Date(entry.lastModified).toLocaleString();
-        const download = document.createElement('button'); download.type = 'button'; download.textContent = 'Download';
-        const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '🗑';
-        remove.setAttribute('aria-label', 'Delete ' + entry.name);
-        download.addEventListener('click', async () => {
-          if (fileBusy || !Logs.enabled) return;
-          try { saveDownload(await Logs.downloadLogFile(entry), entry.name); }
-          catch (error) { fileStatus.textContent = 'Download failed: ' + errorText(error); }
-        });
-        remove.addEventListener('click', async () => {
-          if (fileBusy || !Logs.enabled || !window.confirm('Delete this saved diagnostic log?\n' + entry.name)) return;
-          fileBusy = true; updateFileControls();
-          try { await Logs.deleteLogFile(entry); removeDisplayed(entry); await showFiles({force:true}); }
-          catch (error) { fileStatus.textContent = 'Delete failed: ' + errorText(error); }
-          finally { fileBusy = false; updateFileControls(); }
-        });
-        const description = document.createElement('div'); description.append(name, date);
-        line.append(check, description, download, remove); fileList.append(line);
+        const parts = /^(journal|debug)-([a-z0-9]+)-(\d{4})-(\d{2})-(\d{2})-/i.exec(entry.name);
+        const description = document.createElement('span'), note = document.createElement('small');
+        description.className = 'grow';
+        description.textContent = (parts?.[1] === 'debug' ? 'Debug log' : 'Tab journal') + ', ' +
+          new Date(entry.lastModified).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+        note.textContent = (parts ? 'Device ' + parts[2] + ' · ' : '') + Math.max(1, Math.round(entry.size / 1024)) + ' KB';
+        description.append(note);
+        line.append(check, description); fileList.append(line);
       }
       updateFileControls();
     };
@@ -564,7 +551,8 @@
     bulkDelete?.addEventListener('click', async () => {
       if (fileBusy || !Logs.enabled || !selectedFiles.size) return;
       const entries=files.filter(entry=>selectedFiles.has(entry.name));
-      if (!window.confirm('Delete ' + entries.length + ' selected diagnostic log(s)? This also removes them from the shared folder.')) return;
+      if (!await globalThis.ArboraUI.confirm({title: 'Delete ' + entries.length + (entries.length === 1 ? ' log file?' : ' log files?'), accept: 'Delete', icon: 'trash', danger: true,
+        text: 'They are also deleted from the sync folder, for every device.'})) return;
       fileBusy=true;updateFileControls();
       try {
         const result=await deleteSelectedLogs(entries, entry=>Logs.deleteLogFile(entry), removeDisplayed);
@@ -604,21 +592,20 @@
     });
     const refreshVisible = () => {
       const panel = document.getElementById('settingsPanel');
-      if (document.visibilityState === 'visible' && panel?.dataset.tab === 'diagnostics' && !panel.classList.contains('hidden')) {
+      if (document.visibilityState === 'visible' && ['diagnostics', 'journal', 'debug', 'files'].includes(panel?.dataset.tab) && !panel.classList.contains('hidden')) {
         void showFolder(); if (!listing) void showFiles();
       }
     };
     document.addEventListener?.('visibilitychange', refreshVisible);
-    document.addEventListener?.('click', event => { if (event.target.closest?.('[data-settings-tab="diagnostics"]')) refreshVisible(); });
+    document.addEventListener?.('click', event => { if (event.target.closest?.('[data-settings-tab="journal"], [data-settings-tab="files"]')) refreshVisible(); });
     if (typeof setInterval === 'function') setInterval(refreshVisible, 5000);
-    const markInput = document.getElementById('journalMarkText');
-    document.getElementById('journalMark')?.addEventListener('click', async () => {
-      const text = (markInput?.value || '').trim().slice(0, 200) || 'mark';
-      await note('mark', {note: text});
-      await globalThis.ArboraDebug?.log('mark', {note: text});
-      if (markInput) markInput.value = '';
-      say('Mark added.');
-    });
+    const markRow = document.getElementById('journalMarkRow');
+    if (markRow) globalThis.ArboraUI.inline(markRow, close => globalThis.ArboraUI.editRow({label: 'Text of the mark', placeholder: 'What just happened', maxLength: 200, onCancel: close,
+      onSave: async text => {
+        await note('mark', {note: text});
+        await globalThis.ArboraDebug?.log('mark', {note: text});
+        close(); say('Mark added.');
+      }}));
     const report = document.getElementById('journalSnapshot');
     document.getElementById('journalTakeSnapshot')?.addEventListener('click', async () => {
       say('Taking a snapshot…');

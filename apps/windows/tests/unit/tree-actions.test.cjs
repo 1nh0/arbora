@@ -244,3 +244,21 @@ test('CS3: only the focused window header shows the blue dot', async () => {
   assert.deepEqual(dots(state.windows[1].id), [false, true]);
   assert.deepEqual(dots(undefined), [false, false]);
 });
+
+test('16: a Tree with only empty folders closes with them; a tab anywhere inside refuses', async () => {
+  const [{ createLiveState, createWindow, createTree, createFolder }, { applyTreeAction }] = await modules;
+  const state = createLiveState();
+  const win = createWindow();
+  const work = createTree('Work');
+  const outer = createFolder('Outer');
+  const inner = createFolder('Inner');
+  outer.children.push(inner);
+  work.children.push(outer);
+  state.windows.push(win);
+  win.trees.push(work);
+  inner.children.push({ id: 'tab-1', kind: 'tab', url: 'https://example.com/', title: 'Example' });
+  assert.throws(() => applyTreeAction(state, { type: 'close-tree', id: work.id }, win.id), /without tabs/);
+  inner.children.length = 0;
+  applyTreeAction(state, { type: 'close-tree', id: work.id }, win.id);
+  assert.equal(win.trees.includes(work), false);
+});

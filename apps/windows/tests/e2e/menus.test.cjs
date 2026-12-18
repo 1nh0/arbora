@@ -170,7 +170,7 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
       assert.equal(await source.evaluate((element) => element === document.activeElement), true);
 
       await panel.keyboard.press('Shift+F10');
-      for (const expected of ['New Folder', 'New Tree', 'New Window', 'Reload', 'Hibernate', 'Tree name font', 'Change Icon…', 'Save Tree']) {
+      for (const expected of ['New Folder', 'New Tree', 'New Window', 'Reload', 'Hibernate', 'Tree name font', 'Tree name style', 'Change Icon…', 'Save Tree']) {
         await panel.keyboard.press('ArrowDown');
         await focused(expected);
       }
@@ -287,7 +287,7 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
     await t.test('RM-03: the Tree menu has Save Tree and ends with Views; Default Tree has no Close; Rename greyed', async () => {
       await rightClick(title(root));
       assert.deepEqual(await items(), [
-        'New Tab', 'New Folder', 'New Tree', 'New Window', '|', 'Reload', 'Hibernate', '|', 'Rename (grey)', 'Tree name font', 'Change Icon…', '|',
+        'New Tab', 'New Folder', 'New Tree', 'New Window', '|', 'Reload', 'Hibernate', '|', 'Rename (grey)', 'Tree name font', 'Tree name style', 'Change Icon…', '|',
         'Save All as Bookmark (grey)', '|', 'Save Tree', '|', 'Expand All Folders', 'Collapse All Folders', '|', 'Views',
       ]);
       await panel.keyboard.press('Escape');
@@ -308,17 +308,12 @@ browserTest('right-click menus on tabs, folders, Trees, several tabs and headers
       await panel.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
 
-      // CR3: a Tree with a folder in it can't be closed; the message shows and the item stays enabled.
-      const inside = await folderIn(tree, 'Not empty');
-      await rightClick(title(tree));
-      await choose('Close');
-      await panel.getByRole('status').filter({ hasText: 'Only empty Trees can be closed.' }).waitFor();
-      await rightClick(title(inside));
-      await choose('Close');
-      await eventually(() => row(inside).count(), 0);
+      // CR3 and 16: a Tree that holds only empty folders closes with them.
+      const inside = await folderIn(tree, 'Only empty');
       await rightClick(title(tree));
       await choose('Close');
       await eventually(() => row(tree).count(), 0);
+      assert.equal(await row(inside).count(), 0);
     });
 
     await t.test('RM-04: the several-tabs menu, Close 9 Tabs confirmation and New Folder with 9 Tabs', async () => {

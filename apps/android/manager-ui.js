@@ -1,209 +1,221 @@
-/* Full Dashboard controller: settings, session files and launch diagnostics only here. */
+/* Starts the Tree, and wires what is around it: the Full / Pop-up button, what the icon opens, and
+ * Settings › Sessions and Backups with its repairs. */
 'use strict';
 (()=>{
- const $=id=>document.getElementById(id),create=(tag)=>document.createElement(tag);
- const tree=ManagerTreeUI.mount({onState:data=>updateMode(data.mode)});
- const request=tree.request;
- const modeStatus=message=>{$('managerModeStatus').textContent=message;};
-  function updateMode(mode) {
-    const radios = [...document.querySelectorAll('input[name=dashboardOpeningMode]')];
-    radios.forEach(radio => {radio.checked = radio.value === mode.launchMode;});
-    const expected = mode.launchMode === 'popup' ? 'quick-popup.html' : '';
-    const actual = mode.actualPopup;
-    const matches = typeof actual === 'string' &&
-      (expected === '' ? actual === '' : actual === expected || actual.endsWith('/' + expected));
-    modeStatus((mode.launchMode === 'popup' ? 'Quick Tab Manager' : 'Full Dashboard') +
-      ' preference saved. ' + (matches ? 'Browser action matches.' : 'Browser action not independently confirmed.'));
-  }
-  document.querySelectorAll('input[name=dashboardOpeningMode]').forEach(radio => {
-    radio.addEventListener('change',async () => {
-      if (!radio.checked) return;
-      modeStatus('Applying dashboard opening mode…');
-      try { updateMode(await request('SET_MODE',{mode:radio.value})); }
-      catch (error) { modeStatus(error.message); }
-    });
-  });
-  $('managerOpenTab').addEventListener('click',async () => {
+  const $ = id => document.getElementById(id), UI = globalThis.ArboraUI;
+  const popup = globalThis.ArboraPopup.popup;
+  const tree = ManagerTreeUI.mount({onState: data => showMode(data.mode)});
+  const {request, status} = tree;
+  globalThis.ArboraTree = tree; // Synced tabs opens through it
+  const plain = error => String(error?.message || error).replace(/^Manager: /, '');
+  const count = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
+
+  // ---- pop-up and tab view ------------------------------------------------------------------
+  const swap = $('managerSwap');
+  if (!popup) { swap.firstElementChild.replaceWith(UI.icon('small')); swap.lastElementChild.textContent = 'Pop-up'; }
+  swap.setAttribute('aria-label', popup ? 'Open the tab view' : 'Open the pop-up');
+  swap.addEventListener('click', async () => {
     try {
-      await request('OPEN_DASHBOARD');
-    } catch (_) { modeStatus('Could not open the full dashboard tab.'); }
+      if (!popup) { await request('OPEN_POPUP'); return; }
+      const {outcome} = await request('OPEN_DASHBOARD');
+      if (['activated', 'created'].includes(outcome)) window.close();
+      else status('Vivaldi could not open the tab view. Look for an Arbora tab among your open tabs.');
+    } catch (error) { status(plain(error)); }
   });
-  const filesBody = $('arboraFilesActions');
-  const filesStatus = $('arboraFilesStatus');
-  const fileOperation = operation => request('SESSION_FILES', {operation});
-  const nativeReview = operation => request('NATIVE_REVIEW', {operation});
-  let fileBusy = false;
-  async function fileAction(task) {
-    if (fileBusy) return;
-    fileBusy = true;
-    filesStatus.textContent = '';
-    try { await task(); }
-    catch (error) { filesStatus.textContent = error.message; }
-    finally { fileBusy = false; }
+  const mode = $('dashboardOpeningMode'), modeStatus = text => { $('managerModeStatus').textContent = text; $('managerModeStatus').classList.toggle('hidden', !text); };
+  function showMode(value) {
+    if (!value) return;
+    mode.value = value.launchMode;
+    const actual = value.actualPopup, expected = value.expectedPopup;
+    const matches = typeof actual === 'string' && (expected === '' ? actual === '' : actual === expected || actual.endsWith('/' + expected));
+    modeStatus(matches ? '' : 'Saved, but Vivaldi did not confirm it. Tap the Arbora icon to check.');
   }
-  function fileButton(label, task, disabled = false) {
-    const button = create('button');
-    button.className = 'secondary';
-    button.type = 'button';
-    button.textContent = label;
-    button.disabled = disabled;
-    button.addEventListener('click', () => { void fileAction(task); });
-    return button;
+  mode.addEventListener('change', async () => {
+    try { showMode(await request('SET_MODE', {mode: mode.value})); }
+    catch (error) { modeStatus(plain(error)); void tree.refresh({preserveSelection: true}); }
+  });
+
+  // ---- Sessions and Backups -----------------------------------------------------------------
+  const files = operation => request('SESSION_FILES', {operation});
+  const review = operation => request('NATIVE_REVIEW', {operation});
+  let busy = false;
+  async function run(task) {
+    if (busy) return;
+    busy = true;
+    try { await task(); } catch (error) { status(plain(error)); } finally { busy = false; }
   }
-  function fileText(text) {
-    const paragraph = create('p');
-    paragraph.textContent = text;
-    return paragraph;
-  }
-  async function exportSession(source) {
-    const file = await fileOperation({type:'EXPORT', ...source});
-    const url = URL.createObjectURL(new Blob([file.canonical], {type:'application/json'}));
-    const link = create('a');
-    link.href = url; link.download = file.name;
+  async function exportSession(source, name) {
+    const file = await files({type: 'EXPORT', ...source});
+    const url = URL.createObjectURL(new Blob([file.canonical], {type: 'application/json'}));
+    const link = UI.create('a');
+    link.href = url; link.download = name ? 'arbora-' + name.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60) + '.json' : file.name;
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    filesStatus.textContent = 'Export requested. Check your Downloads for completion.';
+    status('Export started. Check your Downloads.', 'auto');
   }
-  async function previewReplacement(source) {
-    const next = await fileOperation({type:'PREVIEW', ...source});
-    filesBody.replaceChildren(
-      fileText(`Replace the active Tree with ${next.folders} folders, ${next.active} active tabs and ${next.closed} closed tabs?`),
-      fileText('Arbora keeps the previous Tree for rollback. Current browser tabs remain open.'),
-      fileButton('Replace active Tree', async () => {
-        await fileOperation({type:'REPLACE', ...source, expectedRevision:next.expectedRevision, confirmed:true});
-        await tree.refresh();
-        await showSessionFiles();
-        filesStatus.textContent = 'Session loaded.';
-      }),
-      fileButton('Back', showSessionFiles)
-    );
+  async function replaceWith(source, name) {
+    const next = await files({type: 'PREVIEW', ...source});
+    if (!await UI.confirm({title: 'Replace my Trees?', accept: 'Replace', icon: 'refresh', danger: true,
+      text: `This replaces your Trees with “${name}”: ${next.folders} Trees and folders, ${count(next.active, 'saved tab')}, ${count(next.closed, 'closed tab')}. Tabs open in Vivaldi stay open. Arbora saves your session first.`})) return;
+    const result = await files({type: 'REPLACE', ...source, expectedRevision: next.expectedRevision, confirmed: true});
+    await tree.refresh();
+    await listSessions();
+    status(result.unchanged ? 'Your Trees already match this session.' : 'Session imported.', 'auto');
   }
-  async function previewNative(applyStructure) {
-    const preview = await nativeReview({type:applyStructure ? 'PREVIEW_STRUCTURE' : 'PREVIEW_RELINK'});
-    filesBody.replaceChildren(fileText(applyStructure
-      ? `${preview.count} tabs can be moved into folders that copy Vivaldi's native stacks. Vivaldi reported ${preview.observedTabs} open tabs.`
-      : `${preview.count} observed tabs match individual Arbora records by exact URL.`),
-      fileText('Vivaldi on Android may not report every tab; unreported tabs simply stay where they are. Linked tabs match exactly; others only by a URL that appears once. This opens, closes and regroups no browser tabs.'));
-    if (applyStructure) {
-      const list = create('ul');
-      for (const group of preview.groups) {
-        const item = create('li'); item.textContent = `${group.name} (${group.count})`; list.append(item);
-      }
-      filesBody.append(list);
-    }
-    filesBody.append(fileButton(applyStructure ? 'Move matching tabs into folders' : 'Relink matching tabs', async () => {
-      const result = await nativeReview({type:applyStructure ? 'IMPORT_STRUCTURE' : 'RELINK',
-        token:preview.token, expectedRevision:preview.expectedRevision, confirmed:true});
-      await tree.refresh(); await showSessionFiles();
-      filesStatus.textContent = `${result.count} matching tabs updated in Arbora.`;
-    }, !preview.count), fileButton('Back', showSessionFiles));
+  const savedWhen = entry => new Date(entry.savedAt).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+  async function restoreSession(entry) {
+    if (tree.opening) { status('Arbora is still opening tabs. Wait until it finishes, or tap Stop.'); return; }
+    const next = await files({type: 'PREVIEW_RESTORE', id: entry.id});
+    if (!await UI.confirm({title: 'Replace all my tabs?', accept: 'Replace', icon: 'refresh', danger: true,
+      text: `This closes the ${count(next.closing, 'tab')} open on this phone and replaces your Trees with “${entry.name}” (${count(next.count, 'tab')}). One tab opens now, the others when you tap them. Arbora saves your session first.`})) return;
+    const result = await files({type: 'RESTORE', id: entry.id, token: next.token, confirmed: true});
+    globalThis.ArboraDashboardShow('tree');
+    await tree.refresh();
+    if (result.openFailed) status('Session restored, but its tab did not open, so your old tabs were not closed. To close them, use Retry in Synced tabs.');
+    else if (result.remaining) status('Session restored. ' + count(result.remaining, 'old tab') + ' could not be closed. Use Retry in Synced tabs, or close them in Vivaldi.');
+    else status('Session restored.', 'auto');
   }
-  async function previewInboxCleanup() {
-    const preview = await nativeReview({type:'PREVIEW_INBOX_CLEANUP'});
-    filesBody.replaceChildren(
-      fileText(`${preview.count} possible duplicate Inbox entries.`),
-      fileText('Review each group. Vivaldi may hide some tabs, so entries with the same address can still represent separate tabs. Arbora keeps a rollback copy. This only removes selected saved Inbox entries.'));
-    const selected = new Set(), inputs = [];
-    const apply = fileButton('Remove selected Inbox entries', async () => {
-      const result = await nativeReview({type:'APPLY_INBOX_CLEANUP', groupKeys:[...selected],
-        token:preview.token, expectedRevision:preview.expectedRevision, confirmed:true});
-      await tree.refresh();
-      await showSessionFiles();
-      filesStatus.textContent = `Removed ${result.count} saved Inbox entries. Restore previous Tree is available.`;
-    }, true);
-    const list = create('ul');
-    for (const group of preview.groups) {
-      const item = create('li'), label = create('label'), pick = create('input');
-      pick.type = 'checkbox';
-      inputs.push([pick, group.key]);
-      pick.addEventListener('change', () => {
-        if (pick.checked) selected.add(group.key); else selected.delete(group.key);
-        apply.disabled = !selected.size;
-      });
-      label.append(pick, document.createTextNode(` ${group.count} possible duplicates, ${group.observed} observed: ${group.url}`));
-      item.append(label); list.append(item);
-    }
-    if (inputs.length) filesBody.append(fileButton('Select all suggestions', () => {
-      for (const [pick, key] of inputs) { pick.checked = true; selected.add(key); }
-      apply.disabled = false;
-    }));
-    filesBody.append(list, apply, fileButton('Back', showSessionFiles));
-  }
-  async function previewBrowserReset() {
-    const preview = await nativeReview({type:'PREVIEW_BROWSER_RESET'});
-    filesBody.replaceChildren(
-      fileText(`Vivaldi exposed ${preview.observed} tabs to Arbora. ${preview.eligible} can be included in the rebuilt Tree.`),
-      fileText(`${preview.excluded} dashboard or otherwise excluded tabs. ${preview.pending} tabs without a settled, supported address.`),
-      fileText(`Keep ${preview.kept} matched entries in their folders, remove ${preview.removed} saved entries without a current match, and keep ${preview.closed} Closed Tabs entries. New entries go to Inbox.`),
-      fileText('Compare the observed count with Vivaldi before confirming. Restored or dormant tabs may be missing. Folder structure and native tabs stay intact. Restore previous Tree can undo the reset.'));
-    if (preview.blocked) filesBody.append(fileText(preview.blocked));
-    filesBody.append(fileButton('Confirm reset and rescan', async () => {
-      const result = await nativeReview({type:'APPLY_BROWSER_RESET', token:preview.token,
-        expectedRevision:preview.expectedRevision, confirmed:true});
-      await tree.refresh();
-      await showSessionFiles();
-      filesStatus.textContent = `Reset complete. Rebuilt ${result.count} saved entries from ${result.observed} observed browser tabs. Kept ${result.closed} Closed Tabs entries.`;
-    }, !!preview.blocked), fileButton('Back', showSessionFiles));
-  }
-  async function showSessionFiles() {
-    const library = await fileOperation({type:'LIST'});
-    const chooser = create('input');
-    chooser.type = 'file'; chooser.accept = 'application/json,.json'; chooser.hidden = true;
-    chooser.addEventListener('change', () => void fileAction(async () => {
-      const file = chooser.files?.[0];
-      if (!file) return;
-      if (file.size > globalThis.ArboraSessionCore.LIMITS.jsonBytes) throw Error('The session file is too large.');
-      await previewReplacement({source:'file',canonical:await file.text()});
-    }));
-    const named = create('form'),label = create('label'),name = create('input'),save = create('button');
-    label.textContent = 'Snapshot name';
-    name.type = 'text'; name.maxLength = 128; name.required = true;
-    save.type = 'submit'; save.className='secondary'; save.textContent='Save named copy';
-    label.append(name); named.append(label,save);
-    named.addEventListener('submit', event => {
-      event.preventDefault();
-      void fileAction(async () => {
-        await fileOperation({type:'SAVE',name:name.value});
-        await showSessionFiles();
-        filesStatus.textContent = 'Named copy saved.';
-      });
-    });
-    filesBody.replaceChildren(named,
-      fileButton('Export active session', () => exportSession({source:'active'})),
-      fileButton('Import Arbora session', () => chooser.click()), chooser);
-    if (library.rollback) filesBody.append(fileButton('Restore previous Tree', () => previewReplacement({source:'rollback'})));
-    const list = create('ul');
-    for (const entry of library.entries) {
-      const item = create('li');
-      item.append(fileText(entry.name), fileButton('Open', () => previewReplacement({source:'named',id:entry.id})),
-        fileButton('Export', () => exportSession({source:'named',id:entry.id})), fileButton('Remove', async () => {
-          if (!window.confirm('Remove this named copy?')) return;
-          await fileOperation({type:'REMOVE',id:entry.id}); await showSessionFiles();
-        }));
-      list.append(item);
-    }
-    filesBody.append(list,
-      fileButton('Reset Tree and rescan', previewBrowserReset),
-      fileButton('Review possible Inbox duplicates', previewInboxCleanup),
-      fileButton('Review observed tabs for relinking', () => previewNative(false)),
-      fileButton('Import native stacks as folders', () => previewNative(true)));
-  }
-  const loadFiles = fileButton('Manage session files', showSessionFiles);
-  filesBody.append(loadFiles);
-  async function navigationIntent(){
-    try{const data=await request('CONSUME_DASHBOARD_INTENT');if(!data.section)return;
-      if(['files','diagnostics','settings'].includes(data.section)){
-        globalThis.ArboraSettingsTab?.(data.section==='files'?'storage':data.section==='diagnostics'?'diagnostics':'appearance');return;}
-      document.querySelector(`button[data-view="${data.section}"]`)?.click();
-    }catch{ /* No automatic file selection or restore. */ }
-  }
-  chrome.storage.onChanged?.addListener((changes,area)=>{
-    if(area==='local' && changes.arboraAndroidDashboardIntentV1?.newValue)void navigationIntent();
-  });
-  // 0.9.2: the Dashboard launch diagnostics card was removed; its counters are in the Diagnostics export.
-  (async()=>{
-    try{const current=await chrome.tabs.getCurrent?.();if(Number.isInteger(current?.id))await request('REGISTER_DASHBOARD',{tabId:current.id});}catch{}
-    await navigationIntent();
-  })();
-})();
 
+  // What is inside a saved session, with a tick for everything that should open.
+  let inside = null; // {entry, device, roots, parents, ticked, open}
+  async function lookInside(entry) {
+    const device = await files({type: 'CONTENTS', id: entry.id});
+    const roots = device.windows[0].trees.filter(t => !t.isDefault || t.children.length), parents = new Map();
+    const walk = (list, parent) => { for (const node of list) { parents.set(node.id, parent); if (node.children) walk(node.children, node); } };
+    walk(roots, null);
+    inside = {entry, device, roots, parents, ticked: new Set(), open: new Set(roots.length === 1 ? [roots[0].id] : [])};
+    $('sessionTitle').textContent = entry.name;
+    globalThis.ArboraDashboardShow('session');
+    $('sessionParts').scrollTop = 0;
+    drawInside();
+  }
+  const within = node => [node, ...(node.children || []).flatMap(within)];
+  const tabsIn = node => within(node).filter(n => n.kind === 'tab').length;
+  const nameOf = node => node.kind === 'tab' ? node.customName || node.title || node.url || 'Untitled' : node.isDefault ? 'Dynamic' : node.name;
+  function tick(node) {
+    const {ticked, parents} = inside, on = !ticked.has(node.id);
+    for (const n of within(node)) if (on) ticked.add(n.id); else ticked.delete(n.id);
+    // Inside a Tree or folder that opens too, the folders in between come along.
+    if (on) {
+      const above = [];
+      for (let p = parents.get(node.id); p; p = parents.get(p.id)) above.push(p.id);
+      for (const id of above.slice(0, above.findLastIndex(p => ticked.has(p)) + 1)) ticked.add(id);
+    }
+    drawInside();
+  }
+  /** What will open: a ticked Tree or folder, or a ticked tab outside one. */
+  const chosenParts = (list = inside.roots) => list.flatMap(n => inside.ticked.has(n.id) ? [n] : chosenParts(n.children || []));
+  const tickedTabs = () => inside.roots.flatMap(within).filter(n => n.kind === 'tab' && inside.ticked.has(n.id)).length;
+  function drawInside() {
+    const box = $('sessionParts'), scroll = box.scrollTop, {device, ticked, open, roots, entry} = inside;
+    box.replaceChildren();
+    const font = (own, standard, value) => (own ?? 'default') === 'default' ? standard === true : own === value;
+    const add = (node, depth) => {
+      const isTab = node.kind === 'tab', isTree = node.kind === 'tree', expanded = open.has(node.id), on = ticked.has(node.id), title = nameOf(node);
+      const icon = isTree ? device.icons[node.iconId] : null;
+      const look = isTree ? {color: node.color, bold: font(node.nameFontWeight, device.treeNameBoldDefault, 'bold'), italic: font(node.nameFontStyle, device.treeNameItalicDefault, 'italic')} : {};
+      const r = UI.row({title, depth, symbol: isTab ? 'page' : isTree ? 'tree' : 'folder', emoji: icon?.emoji, cls: isTab ? 'tab' : 'holder', ...look,
+        images: isTab ? [UI.faviconUrl(node.url)] : icon?.data ? ['data:' + icon.mime + ';base64,' + icon.data] : [],
+        count: isTab ? null : tabsIn(node), onTap: () => tick(node)});
+      const main = r.querySelector('.row-main'), mark = UI.icon(on ? 'select' : 'box');
+      mark.classList.add('tick'); main.prepend(mark);
+      main.setAttribute('role', 'checkbox'); main.setAttribute('aria-checked', String(on));
+      if (node.children?.length) {
+        r.classList.remove('no-menu');
+        const toggle = UI.iconButton(expanded ? 'down2' : 'right', (expanded ? 'Collapse ' : 'Expand ') + title, 'more');
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.addEventListener('click', () => { if (expanded) open.delete(node.id); else open.add(node.id); drawInside(); });
+        r.append(toggle);
+      }
+      box.append(r);
+      if (expanded) for (const child of node.children) add(child, depth + 1);
+    };
+    for (const root of roots) add(root, 0);
+    if (!roots.length) box.append(UI.create('p', 'empty', 'This session is empty.'));
+    $('sessionNote').textContent = ticked.size ? count(tickedTabs(), 'tab') + ' selected'
+      : savedWhen(entry) + ' · ' + count(roots.reduce((n, root) => n + tabsIn(root), 0), 'tab');
+    $('sessionOpen').disabled = !ticked.size;
+    box.scrollTop = scroll;
+  }
+  const leaveInside = () => { inside = null; globalThis.ArboraDashboardShow('settings'); };
+  $('sessionBack').addEventListener('click', leaveInside);
+  $('sessionCancel').addEventListener('click', leaveInside);
+  $('sessionOpen').addEventListener('click', () => {
+    const {entry, ticked} = inside, chosen = chosenParts(), folders = chosen.filter(n => n.kind === 'folder');
+    const title = folders.length > 1 ? folders.length + ' folders' : folders.length ? folders[0].name : chosen.length === 1 ? nameOf(chosen[0]) : entry.name;
+    void tree.openFrom({title, count: tickedTabs(), asksPlace: folders.length > 0, back: 'session',
+      apply: folderId => files({type: 'OPEN_PARTS', id: entry.id, ids: [...ticked], folderId})});
+  });
+
+  async function listSessions() {
+    const {entries} = await files({type: 'LIST'});
+    const box = $('sessionList');
+    box.replaceChildren();
+    if (!entries.length) box.append(UI.create('p', 'text', 'No saved sessions yet.'));
+    for (const entry of entries) {
+      const source = {source: 'named', id: entry.id};
+      const menu = () => UI.sheet({title: entry.name, columns: 2, items: [
+        {label: 'Add to my Trees', icon: 'plus', note: 'Choose what to add. Your tabs stay open.', run: () => void run(() => lookInside(entry))},
+        {label: 'Replace all my tabs', icon: 'refresh', danger: true, note: 'Closes every tab on this phone and opens this session instead.', run: () => void run(() => restoreSession(entry))},
+        {label: 'Export', icon: 'out', run: () => void run(() => exportSession(source, entry.name))},
+        {label: 'Remove', icon: 'trash', danger: true, run: () => void run(async () => {
+          if (!await UI.confirm({title: 'Remove this session?', text: entry.name, accept: 'Remove', icon: 'trash', danger: true})) return;
+          await files({type: 'REMOVE', id: entry.id}); await listSessions();
+        })}]});
+      const when = savedWhen(entry);
+      box.append(UI.row({title: entry.name, note: entry.automatic ? 'Saved automatically · ' + when : when, onTap: menu, menu}));
+    }
+  }
+  UI.inline($('sessionSaveRow'), close => UI.editRow({label: 'Session name', placeholder: 'Session name', onCancel: close,
+    onSave: name => run(async () => { await files({type: 'SAVE', name}); close(); await listSessions(); })}));
+  $('sessionExport').addEventListener('click', () => void run(() => exportSession({source: 'active'})));
+  $('sessionImport').addEventListener('click', () => $('sessionFile').click());
+  $('sessionFile').addEventListener('change', event => void run(async () => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > globalThis.ArboraSessionCore.LIMITS.jsonBytes) throw Error('The session file is too large.');
+      await replaceWith({source: 'file', canonical: await file.text()}, file.name);
+    } finally { event.target.value = ''; }
+  }));
+  $('sessionRelink').addEventListener('click', () => void run(async () => {
+    const found = await review({type: 'PREVIEW_RELINK'});
+    if (!found.count) { status('Nothing to relink: no saved tab matches a page that isn’t linked yet.', 'auto'); return; }
+    if (!await UI.confirm({title: 'Relink ' + count(found.count, 'tab') + '?', accept: 'Relink', icon: 'link',
+      text: 'These saved tabs have the same address as a page open in Vivaldi. No tab is opened, closed or moved.'})) return;
+    const result = await review({type: 'RELINK', token: found.token, expectedRevision: found.expectedRevision, confirmed: true});
+    await tree.refresh();
+    status('Relinked ' + count(result.count, 'tab') + '.', 'auto');
+  }));
+  $('treeReset').addEventListener('click', () => void run(async () => {
+    const found = await review({type: 'PREVIEW_BROWSER_RESET'});
+    if (found.blocked) { status(found.blocked); return; }
+    if (!await UI.confirm({title: 'Reset Tree and rescan?', accept: 'Reset', icon: 'trash', danger: true,
+      text: `Vivaldi reports ${count(found.eligible, 'open tab')}. Compare this with the number Vivaldi shows: tabs it doesn’t report are removed from the Tree.\n` +
+        `${found.kept} stay in their folders, ${count(found.removed, 'saved tab is', 'saved tabs are')} removed, and Closed Tabs are kept. Arbora saves your session first.`})) return;
+    const result = await review({type: 'APPLY_BROWSER_RESET', token: found.token, expectedRevision: found.expectedRevision, confirmed: true});
+    await tree.refresh();
+    status('Done. The Tree has ' + count(result.count, 'tab') + '.', 'auto');
+  }));
+  const sessions = $('arboraSessionFiles');
+  new MutationObserver(() => { if (!sessions.classList.contains('hidden')) void listSessions().catch(error => status(plain(error))); })
+    .observe(sessions, {attributes: true, attributeFilter: ['class']});
+
+  // ---- opening this page at a given place -----------------------------------------------------
+  async function navigationIntent() {
+    try {
+      const {section} = await request('CONSUME_DASHBOARD_INTENT');
+      if (section === 'tree') globalThis.ArboraDashboardShow('tree');
+      else if (section) globalThis.ArboraSettingsTab({files: 'sessions', settings: 'list'}[section] || section);
+    } catch { /* The page stays where it is. */ }
+  }
+  if (!popup) {
+    chrome.storage.onChanged?.addListener((changes, area) => {
+      if (area === 'local' && changes.arboraAndroidDashboardIntentV1?.newValue) void navigationIntent();
+    });
+    void (async () => {
+      try { const current = await chrome.tabs.getCurrent?.(); if (Number.isInteger(current?.id)) await request('REGISTER_DASHBOARD', {tabId: current.id}); } catch { /* not a tab */ }
+      await navigationIntent();
+    })();
+  }
+})();

@@ -102,7 +102,7 @@ export function filterLiveState(state, words, options) {
     });
     if (groups.length && !state.closed.expanded) expansions.push({ type: 'expand-closed', expanded: true });
   }
-  return { state: { ...(Object.hasOwn(state, 'treeNameBoldDefault') && {treeNameBoldDefault: state.treeNameBoldDefault}), windows, closed: { ...state.closed, groups } }, expansions, matches };
+  return { state: { ...(Object.hasOwn(state, 'treeNameBoldDefault') && {treeNameBoldDefault: state.treeNameBoldDefault}), ...(Object.hasOwn(state, 'treeNameItalicDefault') && {treeNameItalicDefault: state.treeNameItalicDefault}), windows, closed: { ...state.closed, groups } }, expansions, matches };
 }
 
 // List mode (SE1, SB3): matching tabs as a flat list, open ones first, then closed ones. Each entry has the

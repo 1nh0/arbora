@@ -63,8 +63,12 @@ test('worker: the dashboard can ask what the worker sees for the folder (PROBE)'
   // No IndexedDB in this test, so the worker reports why it couldn't read the folder handle.
   assert.match(reply.value.permission, /^error: /);
   let refused;
-  listeners.message({channel: 'ArboraSyncV1', action: 'PROBE'}, {id: 'x', url: 'chrome-extension://x/quick-popup.html'}, r => { refused = r; });
+  listeners.message({channel: 'ArboraSyncV1', action: 'PROBE'}, {id: 'x', url: 'chrome-extension://x/other.html'}, r => { refused = r; });
   assert.equal(refused.ok, false);
+  const fromAccess = await new Promise(resolve => {
+    assert.equal(listeners.message({channel: 'ArboraSyncV1', action: 'PROBE'}, {id: 'x', url: 'chrome-extension://x/access.html?do=fix&back=7'}, resolve), true);
+  });
+  assert.equal(fromAccess.ok, true, 'the small access page may use Sync');
 });
 
 test('sync location signals loss on list and later read/write/delete failures, not a missing individual file', async () => {
@@ -90,7 +94,7 @@ test('sync location signals loss on list and later read/write/delete failures, n
 
 test('dashboard queues a diagnostic access loss until a tap, verifies worker access, and drains both local writers', async () => {
   const hooks={}, elements=new Map(), calls=[], logs=[];
-  let permission='granted', activation=false, requests=0, drains=0, workerGrant='granted';
+  let permission='prompt', activation=false, requests=0, drains=0, workerGrant='granted';
   const storage={loss:{operation:'journal-write',reason:'permission-prompt',context:'worker',time:1}};
   const listeners=name=>({addListener:fn=>(hooks[name]??=[]).push(fn)});
   const fire=(name,...args)=>(hooks[name]??[]).forEach(fn=>fn(...args));
@@ -157,3 +161,87 @@ test('dashboard queues a diagnostic access loss until a tap, verifies worker acc
   assert.equal(requests,3);
 });
 
+// The page as the pop-up or the tab view, with an access loss stored by an earlier page.
+async function pageWithLoss({popup, permission, worker = permission, answer = 'prompt', tabs = [], firstPlace = true}) {
+  const elements = new Map(), clicks = {}, sent = [], opened = [], created = [], updated = [], saved = {loss: {operation: 'sync-list', reason: 'permission-prompt', context: 'worker', time: 5}};
+  const activation = {isActive: false}; // no tap while the page loads
+  let requests = 0, pickers = 0;
+  const element = id => {
+    if (!elements.has(id)) {
+      const classes = new Set(['hidden']);
+      elements.set(id, {id, dataset: {}, textContent: '', after() {}, setAttribute() {}, querySelector: () => element(id + '-label'),
+        addEventListener: (type, fn) => { if (type === 'click') clicks[id] = fn; },
+        classList: {contains: x => classes.has(x), add: x => classes.add(x), toggle: (x, on) => on ? classes.add(x) : classes.delete(x)}});
+    }
+    return elements.get(id);
+  };
+  const ignore = {addListener() {}};
+  const context = {
+    document: {getElementById: element, visibilityState: 'visible', addEventListener: (type, fn) => { if (type === 'click') clicks.page = fn; }},
+    navigator: {userActivation: activation}, window: {addEventListener() {}, close() {}}, localStorage: {getItem: () => null, setItem() {}},
+    MutationObserver: class { observe() {} }, setInterval: () => 0, clearInterval() {}, console,
+    chrome: {tabs: {query: async () => [{id: 7, url: 'https://example.com/'}, ...tabs], update: async (id, change) => { updated.push({id, ...change}); },
+      create: async options => { if (options.index === 0 && !firstPlace) throw new Error('not here'); opened.push(options.url); created.push(options); }},
+      runtime: {getURL: file => 'chrome-extension://x/' + file, onMessage: ignore, sendMessage(message, reply) { sent.push(message.action);
+      reply({ok: true, value: message.action === 'PROBE' ? {permission: worker} : {connected: true, unavailable: worker !== 'granted', device: {deviceName: 'Synthetic'}}}); }},
+      storage: {onChanged: ignore, local: {get: async () => ({...saved}), set: async values => Object.assign(saved, values)}}},
+    ArboraPopup: {popup},
+    ArboraSyncStore: {indexedDbStore: () => ({connection: async () => ({location: {directory: {}}})})},
+    ArboraSyncLocation: {pagePermission: async () => permission, chooseDirectory: async () => { pickers++; throw Object.assign(new Error('closed'), {name: 'AbortError'}); },
+      regrant: async () => { requests++; if (answer === 'granted') permission = worker = 'granted'; return {ok: answer === 'granted', before: 'prompt', after: answer}; }},
+    ArboraLogStore: {ACCESS_LOSS: 'loss', ACCESS_RECOVERED: 'recovered', reportAccessLoss() {}, resetAccessLoss() {}},
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync(path.join(dir, 'sync-ui.js'), 'utf8'), context);
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  await settle();
+  activation.isActive = true;
+  return {saved, sent, opened, created, updated, settle, clicks, lost: () => element('syncLostNotice').dataset.lost, asked: () => requests + pickers};
+}
+
+test('pop-up: Fix opens the small access page, which asks; no tap asks in the pop-up itself', async () => {
+  const page = await pageWithLoss({popup: true, permission: 'prompt'});
+  assert.equal(page.lost(), 'true');
+  page.clicks.page({target: {closest: () => null}});
+  await page.settle();
+  assert.equal(page.asked(), 0, 'an ordinary tap does nothing about the folder');
+  await page.clicks.syncLostFix();
+  assert.deepEqual(page.opened, ['chrome-extension://x/access.html?do=fix&back=7&new=1']);
+  assert.equal(page.asked(), 0);
+  const tab = await pageWithLoss({popup: false, permission: 'prompt'});
+  tab.clicks.page({target: {closest: () => null}});
+  await tab.settle();
+  assert.equal(tab.asked(), 1, 'the tab view asks on any tap');
+});
+
+test('an old access loss is dropped without a tap once the page and the worker both reach the folder', async () => {
+  for (const popup of [true, false]) {
+    const page = await pageWithLoss({popup, permission: 'granted'});
+    assert.equal(page.lost(), 'false');
+    assert.equal(page.saved.recovered, 5, 'the next page does not show it again');
+    assert.equal(page.asked(), 0);
+  }
+  const split = await pageWithLoss({popup: true, permission: 'granted', worker: 'prompt'});
+  assert.equal(split.lost(), 'true', 'the worker still has no access');
+  assert.equal(split.saved.recovered, undefined);
+});
+
+test('the small access page stays open: first place, one only, and Full opens it in the background', async () => {
+  const keepUrl = 'chrome-extension://x/access.html?do=keep';
+  const full = await pageWithLoss({popup: false, permission: 'prompt', answer: 'granted'});
+  await full.clicks.syncLostFix(); await full.settle();
+  assert.deepEqual(full.created.map(o => ({...o})), [{url: keepUrl + '&new=1', active: false, index: 0}]);
+  const refused = await pageWithLoss({popup: false, permission: 'prompt'});
+  await refused.clicks.syncLostFix(); await refused.settle();
+  assert.deepEqual(refused.created, [], 'nothing to keep without access');
+  const already = await pageWithLoss({popup: false, permission: 'prompt', answer: 'granted', tabs: [{id: 9, url: keepUrl}]});
+  await already.clicks.syncLostFix(); await already.settle();
+  assert.deepEqual(already.created, [], 'never two');
+  const reuse = await pageWithLoss({popup: true, permission: 'prompt', tabs: [{id: 9, url: keepUrl}]});
+  await reuse.clicks.syncLostFix();
+  assert.deepEqual(reuse.created, []);
+  assert.deepEqual(reuse.updated, [{id: 9, url: 'chrome-extension://x/access.html?do=fix&back=7', active: true}]);
+  const other = await pageWithLoss({popup: true, permission: 'prompt', firstPlace: false});
+  await other.clicks.syncLostFix();
+  assert.deepEqual(other.opened, ['chrome-extension://x/access.html?do=fix&back=7&new=1'], 'opens elsewhere when first place is refused');
+});
