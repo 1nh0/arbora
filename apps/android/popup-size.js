@@ -1,6 +1,8 @@
 /* Runs first on the page, before anything is drawn. The same page is used for the pop-up (dashboard.html?popup)
  * and the tab view: this marks which one it is, whether the phone is sideways, and gives the pop-up its size.
- * The size is a percentage of the area where the web page shows (the active tab), never of the whole screen. */
+ * The size is a percentage of the area where the web page shows (the active tab), never of the whole screen.
+ * Vivaldi's default page zoom also applies to Arbora's own pages: at 50% everything, the pop-up included, is drawn
+ * half size. Arbora undoes it (body zoom = 1 ÷ default zoom), so it looks the same on every phone. */
 'use strict';
 (() => {
   const KEY = 'arboraPopupSizeV1'; // this phone only; read here at once, so it is kept in localStorage
@@ -9,12 +11,17 @@
   // Sideways, a pop-up as high as the page area doesn't scroll on Vivaldi Android; 95% does.
   const MAX_SIDEWAYS = .95;
   const root = document.documentElement;
+  const ZOOM_KEY = 'arboraZoomV1'; // the last 1 ÷ default zoom, used until the browser answers again
   const popup = new URLSearchParams(location.search).has('popup');
   const read = key => { try { return localStorage.getItem(key); } catch (_) { return null; } };
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch (_) { /* this page only */ } };
   const sideways = () => screen.width > screen.height;
   const get = () => Object.hasOwn(SIZES, read(KEY) || '') ? read(KEY) : 'standard';
   const set = value => { if (Object.hasOwn(SIZES, value)) write(KEY, value); };
+  // 1 ÷ the browser's default zoom; 1 when there is no zoom, or nearly none.
+  const undo = zoom => Number.isFinite(zoom) && zoom >= .25 && zoom <= 5 && Math.abs(zoom - 1) >= .03 ? Math.round(10000 / zoom) / 10000 : 1;
+  let scale = (() => { const saved = Number(read(ZOOM_KEY)); return saved >= .2 && saved <= 4 ? saved : 1; })();
+  const showScale = () => root.style.setProperty('--arbora-zoom', String(scale));
 
   function apply(live) {
     const side = sideways();
@@ -28,8 +35,23 @@
     const area = live || (Array.isArray(saved) ? saved : null) ||
       (side ? [screen.width - 77, Math.max(200, screen.height - 130)] : [screen.width, Math.max(200, screen.height - 231)]);
     const [w, h] = SIZES[get()];
-    root.style.setProperty('--popup-w', Math.floor(Math.min(area[0] * w, MAX_W)) + 'px');
-    root.style.setProperty('--popup-h', Math.floor(Math.min(area[1] * (side ? Math.min(h, MAX_SIDEWAYS) : h), MAX_H)) + 'px');
+    // The area and the limit are in the browser's own pixels; the page's pixels are those times the zoom undone.
+    const width = Math.floor(Math.min(area[0] * w, MAX_W) * scale);
+    const height = Math.floor(Math.min(area[1] * (side ? Math.min(h, MAX_SIDEWAYS) : h), MAX_H) * scale);
+    root.style.setProperty('--popup-w', width + 'px');
+    root.style.setProperty('--popup-h', height + 'px');
+    root.style.setProperty('--popup-bw', width / scale + 'px');
+    root.style.setProperty('--popup-bh', height / scale + 'px');
+  }
+  async function readZoom() {
+    let zoom;
+    try { zoom = (await chrome.tabs.getZoomSettings()).defaultZoomFactor; } catch (_) { return; } // keep the last one
+    const next = undo(zoom);
+    if (next === scale) return;
+    scale = next;
+    write(ZOOM_KEY, String(scale));
+    showScale();
+    apply();
   }
   // After turning the phone the browser can still report the old size for a moment, so ask again.
   let asking = 0;
@@ -44,7 +66,9 @@
     }
   }
   root.classList.toggle('popup', popup);
+  showScale();
   apply();
+  void readZoom();
   if (popup) void measure();
   const turned = () => { apply(); if (popup) void measure(); };
   screen.orientation?.addEventListener?.('change', turned);
@@ -65,5 +89,5 @@
     }, ms);
   }
   if (popup) document.addEventListener('focusout', event => { if (typing(event.target)) resize(); });
-  globalThis.ArboraPopup = {popup, get, set, sideways, resize};
+  globalThis.ArboraPopup = {popup, get, set, sideways, resize, zoom: () => scale, undo};
 })();
