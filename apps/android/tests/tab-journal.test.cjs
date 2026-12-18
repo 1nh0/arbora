@@ -197,7 +197,7 @@ test('saved log controls select, clear, download and confirm only selected files
     listLogFiles:async()=>({files:staleListing ? [...initial] : [...files]}),
     downloadLogFile:async e=>{downloads.push(e.name);return new Blob(['x']);},
     deleteLogFile:async e=>{deleted.push(e.name);if(e.name==='debug-third.jsonl')throw Error('stale');files=files.filter(f=>f!==e);}};
-  const context={document:doc,window:{confirm:()=>confirm},chrome:{storage:{local:{async get(){return {};}}}},
+  const context={document:doc,ArboraUI:{confirm:async()=>confirm},chrome:{storage:{local:{async get(){return {};}}}},
     ArboraLogStore:logs,Blob,TextEncoder,URL:{createObjectURL:b=>{archives.push(b);return 'blob:synthetic';},revokeObjectURL(){}},
     setTimeout:()=>{},console};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','tab-journal.js'),'utf8'),context);

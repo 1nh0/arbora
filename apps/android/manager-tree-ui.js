@@ -1,6 +1,6 @@
 /* Shared Manager tree controller (issue #34): renders the ONE worker-owned
  * canonical Tree - Inbox, Trees, nested folders, Closed Tabs and open tabs not
- * yet in the Tree. Every change is a worker COMMAND; success is shown only
+ * yet in the Tree. The same screen is the pop-up and the tab view. Every change is a worker COMMAND; success is shown only
  * after the worker reports the durable commit. No file
  * workflow, settings mutation, browser-native dialog or direct storage write. */
 'use strict';
@@ -60,6 +60,7 @@ ManagerTreeUI.mount=function(options={}){
   const CLOSED_SHOWN_KEY = 'arboraAndroidClosedTabsShownV1';
   let closedShown = '200';
   const LINK_TEXT = {linked: 'Open', 'linked-not-observed': 'Not seen now', 'linked-provisional': 'Open (matching address)', unlinked: 'Not open'};
+  const UI = globalThis.ArboraUI;
   const REOPEN_TEXT = {MISSING_FOLDER: 'Its original folder could not be recreated, so it was not reopened. Nothing changed.',
     PARTIAL_HISTORY: 'Its original place is only partly known, so it was not reopened. Nothing changed.'};
   const STORE_TEXT = {unreadable: 'The saved Tree could not be read, so it is protected from changes. Nothing was overwritten.',
@@ -72,7 +73,7 @@ ManagerTreeUI.mount=function(options={}){
     return element;
   };
   // 0.9.2: failed and slow requests to the worker are logged (all of them at the Detailed level).
-  const page = location.pathname.split('/').pop();
+  const page = location.pathname.split('/').pop() + (globalThis.ArboraPopup?.popup ? '?popup' : '');
   const request = (action, payload = {}) => new Promise((resolve, reject) => {
     const started = performance.now();
     const done = (ok, error) => {
@@ -112,12 +113,16 @@ ManagerTreeUI.mount=function(options={}){
     lastDot = dot;
   }
   const state = {data: null, selected: new Set(), selectionMode: false,
-    filter: '', busy: false, pendingChanges: [], echoRevision: null};
-  // Device-local, shared by Quick Manager and Full Dashboard. Individual keys avoid sibling overwrites.
+    edit: null, pickedClosed: null, filter: '', busy: false, pendingChanges: [], echoRevision: null};
+  // Device-local, shared by the pop-up and the tab view. Individual keys avoid sibling overwrites.
   const EXPANSION_PREFIX = 'arboraAndroidExpandedV1:';
   const expansionFallback = new Map();
   function isExpanded(key) {
-    try { return localStorage.getItem(EXPANSION_PREFIX + key) === '1'; }
+    try {
+      const saved = localStorage.getItem(EXPANSION_PREFIX + key);
+      if (saved === null) return key === 'folder:' + session()?.inboxId; // Dynamic starts open, the rest closed
+      return saved === '1';
+    }
     catch (_) { return expansionFallback.get(key) === true; }
   }
   function setExpanded(key, value) {
@@ -205,35 +210,47 @@ ManagerTreeUI.mount=function(options={}){
     return out;
   }
 
-  // ---- selection --------------------------------------------------------------
+  // ---- selection and the bar ----------------------------------------------------
+  const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
+  const tabs = n => plural(n, 'tab');
+  const treeBox = $('managerTree');
+  let barSmall = false, lastScroll = 0, lastHeight = 0;
   function clearSelection() {
     state.selected.clear();
     state.selectionMode = false;
   }
-  function updateSelectionBar() {
-    const bar = $('managerSelectionBar');
-    bar.classList.toggle('selection-bar', state.selectionMode);
-    for (const id of ['managerTargetFolder', 'managerMoveSelected', 'managerUnassignSelected', 'managerCloseSelected', 'managerCancelSelection']) $(id).classList.toggle('hidden', !state.selectionMode);
-    $('managerSelect').classList.toggle('hidden', state.selectionMode);
-    $('managerSelectedCount').textContent = state.selectionMode ? state.selected.size + ' tab' + (state.selected.size === 1 ? '' : 's') + ' selected'
-      : tapSelects ? 'Tap to select · Tap the selected tab to activate' : 'Tap to activate · Long-press to select';
-    const target = $('managerTargetFolder');
-    const previous = target.value;
-    target.replaceChildren();
-    const s = session();
-    for (const folder of s?.folders || []) {
-      const item = create('option', '', folderLabel(s, folder));
-      item.value = folder.id;
-      target.append(item);
-    }
-    if ([...target.options].some(option => option.value === previous)) target.value = previous;
-    $('managerMoveSelected').disabled = !state.selected.size || !target.value || state.busy;
-    $('managerUnassignSelected').disabled = !state.selected.size || state.busy;
-    $('managerCloseSelected').disabled = !state.selected.size || state.busy;
-    $('managerCloseSelected').textContent = state.selected.size > 1 ? 'Close ' + state.selected.size + ' tabs' : 'Close';
-    $('managerSelect').setAttribute('aria-pressed', String(state.selectionMode));
-    $('managerSelect').textContent = 'Select tabs';
+  function updateBar() {
+    const selecting = state.selectionMode, small = barSmall && !selecting && !globalThis.ArboraPopup?.sideways();
+    $('logicalManager').classList.toggle('selecting', selecting);
+    $('managerSearchBar').classList.toggle('hidden', selecting);
+    $('managerSelectedCount').classList.toggle('hidden', !selecting);
+    $('managerSelectedCount').textContent = tabs(state.selected.size) + ' selected';
+    $('managerSelectionBar').classList.toggle('hidden', !selecting);
+    $('managerBar').classList.toggle('hidden', selecting || small);
+    $('barHandle').classList.toggle('hidden', !small);
+    for (const id of ['managerMoveSelected', 'managerCloseSelected']) $(id).disabled = !state.selected.size || state.busy;
   }
+  function setBarSmall(value) {
+    barSmall = value;
+    lastScroll = treeBox.scrollTop;
+    updateBar();
+  }
+  // Scrolling down makes the bar small. Only a pull or a tap on it brings the buttons back, never scrolling.
+  treeBox.addEventListener('scroll', () => {
+    const top = treeBox.scrollTop;
+    // Not the finger: moved to show the name box, or because the list got a new height (the bar opened at its end).
+    if (state.edit || treeBox.clientHeight !== lastHeight) { lastHeight = treeBox.clientHeight; lastScroll = top; return; }
+    if (top < lastScroll) { lastScroll = top; return; }
+    if (top - lastScroll < 12 || barSmall) return;
+    setBarSmall(true);
+  }, {passive: true});
+  let pullFrom = null;
+  $('barHandle').addEventListener('pointerdown', event => { pullFrom = event.clientY; event.currentTarget.setPointerCapture?.(event.pointerId); });
+  $('barHandle').addEventListener('pointermove', event => { if (pullFrom !== null && pullFrom - event.clientY > 10) { pullFrom = null; setBarSmall(false); } });
+  for (const type of ['pointerup', 'pointercancel']) $('barHandle').addEventListener(type, () => { pullFrom = null; });
+  $('barHandle').addEventListener('click', () => setBarSmall(false));
+  matchMedia('(orientation: landscape)').addEventListener?.('change', updateBar);
+
   function toggleSelection(tabId) {
     state.selectionMode = true;
     if (state.selected.has(tabId)) state.selected.delete(tabId);
@@ -242,17 +259,12 @@ ManagerTreeUI.mount=function(options={}){
   }
 
   // ---- commands ---------------------------------------------------------------
-  const SUCCESS = {CLOSE_TAB: 'Browser tab closed; the entry moved to Closed Tabs.',
-    CLOSE_TABS: 'The saved tab moved to Closed Tabs with its original folder path.',
-    REOPEN_TAB: 'Reopened in the Tree. No browser tab was opened.',
-    OPEN_IN_BROWSER: 'Opened one browser tab for this Tree entry.',
-    ADD_DEVICE_TABS: 'Added to Dynamic and linked. No browser tab changed.',
-    OPEN_ALL_NOT_OPEN: 'Opened the saved tabs that were not open.',
-    OPEN_NEXT_NOT_OPEN: 'Opened the next saved tab in the background.'};
+  // Only what the Tree itself doesn't show.
+  const SUCCESS = {CLOSE_TAB: 'Closed. The tab is in Closed Tabs.', CLOSE_TABS: 'Closed. The tab is in Closed Tabs.'};
   async function command(payload, {quiet = false, onError} = {}) {
     if (state.busy) { globalThis.ArboraDebug?.log('command-skipped-busy', {type: payload?.type}); onError?.('Another Tree action is running. Please try again.'); return null; }
     state.busy = true;
-    updateSelectionBar();
+    updateBar();
     try {
       const result = await request('COMMAND', {command: payload});
       // The worker answers only after the durable commit, with the committed view.
@@ -262,19 +274,18 @@ ManagerTreeUI.mount=function(options={}){
       clearSelection();
       renderTree();
       const r = result.result;
-      if (payload.type === 'OPEN_IN_BROWSER' && r?.activatedExisting) status('Activated the already open browser tab. No duplicate was created.', 'auto');
-      else if (payload.type === 'OPEN_IN_BROWSER' && r?.activationFailed) status('The browser tab was created but could not be activated. Switch to it in Vivaldi; no second tab will be created.');
-      else if (['REOPEN_TAB','REOPEN_AND_OPEN'].includes(payload.type) && r && r.reopened === false) status(REOPEN_TEXT[r.reason] || 'This tab could not be reopened. Nothing changed.');
-      else if (payload.type === 'REOPEN_AND_OPEN' && r?.openFailed) status('Restored in its original Tree, but browser opening failed. ' + r.openError);
-      else if (payload.type === 'REOPEN_AND_OPEN' && r?.activationFailed) status('Restored and opened in Vivaldi, but activation failed. Switch to the tab manually.');
-      else if (payload.type === 'REOPEN_AND_OPEN' && r?.reopened) status('Restored in its original Tree and linked to a Vivaldi tab' + (r.background ? ' in the background.' : '.'), 'auto');
-      else if (!quiet && ['REORDER_TAB','REORDER_FOLDER'].includes(payload.type) && r?.moved === false) status('Already at the edge of this folder. Nothing changed.', 'auto');
-      else if (!quiet) status((SUCCESS[payload.type] || 'Saved locally. Native Vivaldi tabs and stacks unchanged.') + ' Revision ' + result.revision + '.', 'auto');
+      if (payload.type === 'OPEN_IN_BROWSER' && r?.activationFailed) status('The tab opened but could not be shown. Switch to it in Vivaldi.');
+      else if (payload.type === 'REOPEN_AND_OPEN' && r && r.reopened === false) status(REOPEN_TEXT[r.reason] || 'This tab could not be reopened. Nothing changed.');
+      else if (payload.type === 'REOPEN_AND_OPEN' && r?.openFailed) status('The tab is back in its Tree, but Vivaldi did not open it. ' + r.openError);
+      else if (payload.type === 'REOPEN_AND_OPEN' && r?.activationFailed) status('The tab opened but could not be shown. Switch to it in Vivaldi.');
+      else if (payload.type === 'REOPEN_AND_OPEN' && r?.reopened) status('Reopened in its original place.', 'auto');
+      else if (!quiet && ['REORDER_TAB','REORDER_FOLDER'].includes(payload.type) && r?.moved === false) status(payload.direction < 0 ? 'Already at the top.' : 'Already at the bottom.', 'auto');
+      else if (!quiet && SUCCESS[payload.type]) status(SUCCESS[payload.type], 'auto');
       return result;
-    } catch (error) { globalThis.ArboraDebug?.log('command-failed', {type: payload?.type, error}); status(error.message); onError?.(error.message); return null; }
+    } catch (error) { globalThis.ArboraDebug?.log('command-failed', {type: payload?.type, error}); status(error.message.replace(/^Manager: /, '')); onError?.(error.message); return null; }
     finally {
       state.busy = false;
-      updateSelectionBar();
+      updateBar();
       // Refresh only for changes other than this page's own commit, so its confirmation stays visible.
       const pending = state.pendingChanges;
       state.pendingChanges = [];
@@ -282,102 +293,48 @@ ManagerTreeUI.mount=function(options={}){
       else if (pending.length) state.echoRevision = null;
     }
   }
-
-  // ---- in-page dialog (never a browser-native dialog) --------------------------------
-  let pendingDialog = null;
-  const dialog = create('dialog', 'manager-dialog'); dialog.id = 'managerDialog';
-  const form = create('form'); form.method = 'dialog';
-  const title = create('h2'); title.id = 'managerDialogTitle'; dialog.setAttribute('aria-labelledby', title.id);
-  const message = create('p'); message.id = 'managerDialogMessage';
-  const nameLabel = create('label', '', 'Folder name'); nameLabel.htmlFor = 'managerDialogName';
-  const name = create('input'); name.id = 'managerDialogName'; name.type = 'text'; name.maxLength = 128;
-  const parentLabel = create('label', '', 'Parent folder'); parentLabel.htmlFor = 'managerDialogParent';
-  const parent = create('select'); parent.id = 'managerDialogParent';
-  const actions = create('div', 'manager-dialog-actions');
-  const cancel = create('button', 'secondary', 'Cancel'); cancel.id = 'managerDialogCancel'; cancel.type = 'button';
-  const accept = create('button', 'secondary', 'Confirm'); accept.id = 'managerDialogConfirm'; accept.type = 'submit'; accept.value = 'accept';
-  actions.append(cancel, accept); form.append(title, message, nameLabel, name, parentLabel, parent, actions); dialog.append(form); document.body.append(dialog);
-  cancel.addEventListener('click', () => dialog.close('cancel'));
-  name.addEventListener('input', () => { accept.disabled = pendingDialog?.kind === 'name' && !name.value.trim(); });
-  dialog.addEventListener('close', () => {
-    const current = pendingDialog; pendingDialog = null; if (!current) return;
-    const value = dialog.returnValue === 'accept' ? (current.kind === 'name' ? name.value.trim() : current.kind === 'parent' ? parent.value : true) : undefined;
-    if (current.opener?.isConnected) current.opener.focus();
-    current.resolve(value);
-  });
-  function ask(spec) {
-    if (pendingDialog || state.busy) return Promise.resolve(undefined);
-    title.textContent = spec.title; message.textContent = spec.message || '';
-    nameLabel.hidden = name.hidden = spec.kind !== 'name'; parentLabel.hidden = parent.hidden = spec.kind !== 'parent';
-    name.value = spec.value || ''; parent.replaceChildren();
-    for (const item of spec.choices || []) { const option = create('option', '', item.label); option.value = item.id; parent.append(option); }
-    accept.textContent = spec.acceptLabel || 'Confirm';
-    accept.disabled = (spec.kind === 'name' && !name.value.trim()) || (spec.kind === 'parent' && !parent.options.length);
-    dialog.returnValue = 'cancel';
-    return new Promise(resolve => {
-      pendingDialog = {...spec, resolve, opener: document.activeElement};
-      dialog.showModal();
-      (spec.kind === 'name' ? name : spec.kind === 'parent' ? parent : cancel).focus();
-    });
-  }
-  const promptName = (titleText, value = '') => ask({kind: 'name', title: titleText, value});
-  const confirmAction = (text, acceptLabel) => ask({kind: 'confirm', title: 'Please confirm', message: text, acceptLabel});
-  async function confirmTabs(action, count, message) {
+  async function confirmTabs(action, count, text, title) {
     if (!await ManagerTreeUI.needsTabConfirmation(count)) return true;
-    const tabs = count === 1 ? '1 Tab' : count + ' Tabs';
-    return confirmAction(message || action + ' ' + tabs + '?', action + ' ' + tabs);
+    return UI.confirm({title: title || action + ' ' + tabs(count) + '?', text, accept: action, icon: action === 'Close' ? 'x' : 'check', danger: action === 'Close'});
   }
 
-  // The dashboard Sync view uses the same cancellable dialog as the Tree.
-  ManagerTreeUI.confirmOpen = (message, count) => confirmAction(message, 'Open ' + count + (count === 1 ? ' Tab' : ' Tabs'));
+  // ---- names typed in place --------------------------------------------------------
+  // state.edit: {kind: 'rename', id} or {kind: 'new', parentId, afterId}. Its row is kept while the Tree redraws.
+  function stopEdit() { state.edit = null; renderTree(); }
+  function startEdit(edit, {value = '', label, placeholder = '', save}) {
+    if (!session()) return;
+    if (state.filter) { $('managerSearch').value = ''; state.filter = ''; $('managerClearSearch').classList.add('hidden'); }
+    clearSelection();
+    state.edit = {...edit, row: UI.editRow({value, label, placeholder, onCancel: stopEdit, onSave: async name => {
+      const result = await command(save(name), {quiet: true});
+      if (result) stopEdit();
+    }})};
+    // Open the folder it goes in, and every folder around it.
+    const s = session();
+    for (let id = edit.kind === 'new' ? edit.parentId : s.folders.find(f => f.id === edit.id)?.parentId; id;) {
+      setExpanded('folder:' + id, true);
+      id = s.folders.find(f => f.id === id)?.parentId;
+    }
+    renderTree();
+    state.edit.row.begin();
+  }
+  const rename = folder => startEdit({kind: 'rename', id: folder.id}, {value: folder.name, label: 'New name for ' + folder.name,
+    save: name => ({type: 'RENAME_FOLDER', folderId: folder.id, name})});
+  const newFolder = (parentId, afterId = null) => startEdit({kind: 'new', parentId, afterId}, {label: 'Name for the new folder', placeholder: 'Folder name',
+    save: name => ({type: 'CREATE_FOLDER', parentId, afterId, name})});
+  const newTree = () => startEdit({kind: 'new', parentId: null, afterId: null}, {label: 'Name for the new Tree', placeholder: 'Tree name',
+    save: name => ({type: 'CREATE_FOLDER', parentId: null, name})});
+  function editRowAt(depth) {
+    state.edit.row.style.setProperty('--depth', String(Math.min(depth, 12)));
+    return state.edit.row;
+  }
 
-  // ---- context menu (single column, as on Windows) -------------------------------
-  const menuBox = $('contextMenu');
-  const createButton = $('managerNewFolder');
-  function hideMenu() {
-    if (menuBox) { menuBox.classList.add('hidden'); menuBox.replaceChildren(); }
-    createButton.setAttribute('aria-expanded', 'false');
-  }
-  function showMenu(anchor, entries) {
-    menuBox.replaceChildren();
-    for (const entry of entries) {
-      if (entry === null) { menuBox.append(create('div', 'separator')); continue; }
-      const [text, fn, disabled = false, danger = false, checked] = entry;
-      const button = create('button', danger ? 'danger' : '', text);
-      button.type = 'button'; button.setAttribute('role', 'menuitem'); button.disabled = !!disabled;
-      if (checked !== undefined) { button.textContent = (checked ? '\u2713 ' : '') + text; button.setAttribute('role', 'menuitemradio'); button.setAttribute('aria-checked', String(checked)); }
-      button.addEventListener('click', () => {
-        hideMenu();
-        if (anchor === createButton) createButton.focus();
-        Promise.resolve(fn?.(anchor)).catch(() => status('Change unavailable; previous Tree retained.'));
-      });
-      menuBox.append(button);
-    }
-    menuBox.classList.remove('hidden');
-    createButton.setAttribute('aria-expanded', String(anchor === createButton));
-    if (anchor === createButton) menuBox.querySelector('button:not(:disabled)')?.focus();
-    const box = anchor.getBoundingClientRect();
-    menuBox.style.left = Math.max(4, Math.min(box.left, innerWidth - menuBox.offsetWidth - 5)) + 'px';
-    menuBox.style.top = Math.max(4, Math.min(box.bottom, innerHeight - menuBox.offsetHeight - 5)) + 'px';
-  }
-  document.addEventListener('pointerdown', event => { if (!event.target.closest?.('#contextMenu')) hideMenu(); });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && createButton.getAttribute('aria-expanded') === 'true') {
-      hideMenu();
-      createButton.focus();
-    }
-  });
-  addEventListener('blur', hideMenu);
-  function menu(label, entries) {
-    const more = create('button', 'more manager-menu', '⋯');
-    more.type = 'button'; more.title = 'Actions'; more.setAttribute('aria-label', label);
-    more.addEventListener('click', event => { event.stopPropagation(); showMenu(more, typeof entries === 'function' ? entries() : entries); });
-    return more;
-  }
+  // ---- menus ------------------------------------------------------------------------
   function copyUrl(url) {
     navigator.clipboard?.writeText(url || '').then(() => status('URL copied.', 'auto'), () => status('Clipboard is not available here.'));
   }
-  async function saveIconImage(folderId, source, onError) {
+  /** `tint`: the built-in icons are black drawings; they get a colour that shows on light and dark. */
+  async function saveIconImage(folderId, source, {tint} = {}) {
     try {
       const image = new Image();
       image.src = source;
@@ -386,142 +343,119 @@ ManagerTreeUI.mount=function(options={}){
       canvas.width = canvas.height = 64;
       const scale = 64 / Math.max(image.naturalWidth, image.naturalHeight);
       const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
-      canvas.getContext('2d').drawImage(image, (64 - width) / 2, (64 - height) / 2, width, height);
-      return await command({type: 'SET_FOLDER_ICON', folderId, mode: 'custom', data: canvas.toDataURL('image/png').split(',')[1]}, {onError});
-    } catch { status('Could not read that icon image.'); onError?.('Could not read that icon image.'); return null; }
+      const context = canvas.getContext('2d');
+      context.drawImage(image, (64 - width) / 2, (64 - height) / 2, width, height);
+      if (tint) { context.globalCompositeOperation = 'source-in'; context.fillStyle = tint; context.fillRect(0, 0, 64, 64); }
+      return await command({type: 'SET_FOLDER_ICON', folderId, mode: 'custom', data: canvas.toDataURL('image/png').split(',')[1]}, {quiet: true});
+    } catch { status('Could not read that image.'); return null; }
   }
-  function changeFolderIcon(folder) {
-    const isTree = folder.type === 'tree';
-    const picker = create('dialog', 'manager-dialog');
-    picker.setAttribute('aria-label', 'Change icon for ' + folder.name);
-    picker.append(create('h2', '', isTree ? 'Change Tree icon' : 'Change folder icon'));
-    const feedback = create('p', 'muted');
-    feedback.setAttribute('role','status'); feedback.setAttribute('aria-live','polite');
-    let saving = false;
-    const runSave = async action => {
-      if (saving) return;
-      saving = true; feedback.textContent = 'Saving icon…';
-      const controls = [...picker.querySelectorAll('button,input')].map(control => [control,control.disabled]);
-      for (const [control] of controls) control.disabled = true;
-      let result;
-      try { result = await action(message => { feedback.textContent = message; }); }
-      catch (_) { feedback.textContent = 'Could not save the icon. Try again.'; }
-      finally { saving = false; for (const [control,disabled] of controls) control.disabled = disabled; }
-      if (result) picker.close();
-      else if (feedback.textContent === 'Saving icon…') feedback.textContent = 'Icon was not saved. Try again.';
-    };
-    const save = payload => runSave(onError => command({type: 'SET_FOLDER_ICON', folderId: folder.id, ...payload}, {onError}));
-    const button = (label, run) => {
-      const item = create('button', '', label);
-      item.type = 'button';
-      item.addEventListener('click', run);
-      return item;
-    };
-    picker.append(button(isTree ? 'Default Tree icon' : 'Default folder icon', () => save({mode: null})));
-    if (!isTree && folderFavicons) {
-      picker.append(button('Follow active tab', () => save({mode: 'follow'})));
-      picker.append(button('Capture current tab favicon', () => save({mode: 'capture'})));
-    }
-    if (isTree || customFolderIcons) {
-      const builtIns = create('div', 'buttonrow');
+  function iconMenu(folder) {
+    const kind = folder.type === 'folder' ? 'folder' : 'tree', title = 'Icon: ' + folder.name;
+    const save = payload => void command({type: 'SET_FOLDER_ICON', folderId: folder.id, ...payload}, {quiet: true});
+    const items = [{label: 'Default', icon: kind, on: !folder.icon && !folder.iconMode, run: () => save({mode: null})}];
+    if (kind === 'folder' && folderFavicons) items.push(
+      {label: 'Follow active tab', icon: 'page', on: folder.iconMode === 'follow', run: () => save({mode: 'follow'})},
+      {label: 'Use current tab’s icon', icon: 'image', on: folder.iconMode === 'capture', run: () => save({mode: 'capture'})});
+    if (kind === 'tree' || customFolderIcons) {
       for (const name of ['bookmark', 'briefcase', 'globe', 'home', 'star']) {
-        const source = chrome.runtime.getURL('icons/trees/' + name + '.svg');
-        const choice = button(name, () => void runSave(onError => saveIconImage(folder.id, source, onError)));
-        const preview = create('img');
-        preview.src = source; preview.width = 16; preview.height = 16; preview.alt = '';
-        choice.prepend(preview, ' ');
-        builtIns.append(choice);
+        const image = chrome.runtime.getURL('icons/trees/' + name + '.svg');
+        items.push({label: name[0].toUpperCase() + name.slice(1), image, run: () => void saveIconImage(folder.id, image, {tint: '#d79a1e'})});
       }
-      const emoji = create('input');
-      emoji.type = 'text'; emoji.maxLength = 32; emoji.placeholder = 'Emoji';
-      emoji.setAttribute('aria-label', isTree ? 'Tree icon emoji' : 'Folder icon emoji');
-      emoji.value = folder.icon?.type === 'unicode' ? folder.icon.value : '';
-      const presets = create('div','buttonrow');
-      const choices = [['🌲','Tree'],['⭐','Star'],['📁','Folder'],['🌐','Globe'],['📚','Books'],['💼','Briefcase'],['❤️','Heart'],['🏠','Home']];
-      for (const [value,label] of choices) {
-        const choice = button(value, () => { emoji.value = value; void save({mode:'custom',emoji:value}); });
-        choice.setAttribute('aria-label','Use ' + label + ' emoji');
-        presets.append(choice);
-      }
-      let composing = false;
-      emoji.addEventListener('compositionstart', () => { composing = true; });
-      emoji.addEventListener('compositionend', () => { composing = false; });
-      const useEmoji = () => {
-        if (composing) { feedback.textContent = 'Finish entering the emoji, then tap Use emoji.'; return; }
-        if (!emoji.value.trim()) { feedback.textContent = 'Enter one emoji or choose one above.'; emoji.focus(); return; }
-        void save({mode:'custom',emoji:emoji.value.trim()});
-      };
-      emoji.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.isComposing && !composing) { event.preventDefault(); useEmoji(); }
-      });
-      const upload = create('input');
-      upload.type = 'file'; upload.accept = '.png,.svg,.ico';
-      upload.setAttribute('aria-label', isTree ? 'Upload Tree icon' : 'Upload folder icon');
-      upload.addEventListener('change', async () => {
-        const file = upload.files?.[0];
-        if (!file || file.size > 256 * 1024) { feedback.textContent = 'Choose an icon up to 256 KB.'; return; }
-        const source = URL.createObjectURL(file);
-        try { await runSave(onError => saveIconImage(folder.id, source, onError)); }
-        finally { URL.revokeObjectURL(source); }
-      });
-      picker.append(builtIns, presets, emoji, button('Use emoji', useEmoji), upload);
+      for (const [emoji, name] of [['🌲','Tree'],['⭐','Star'],['📁','Folder'],['🌐','Globe'],['📚','Books'],['💼','Briefcase'],['❤️','Heart'],['🏠','Home']])
+        items.push({emoji, say: name + ' emoji', on: folder.icon?.type === 'unicode' && folder.icon.value === emoji, run: () => save({mode: 'custom', emoji})});
+      items.push({label: 'Other emoji', icon: 'smile', run: () => otherEmoji(folder, title, save)},
+        {label: 'Upload image', icon: 'image', run: () => uploadIcon(folder)});
     }
-    picker.append(feedback, button('Cancel', () => picker.close()));
-    picker.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
-    picker.addEventListener('close', () => picker.remove(), {once: true});
-    document.body.append(picker);
-    picker.showModal();
+    UI.sheet({title, items, columns: 4, compact: true});
   }
-
+  function otherEmoji(folder, title, save) {
+    const content = UI.create('div');
+    let sheet;
+    const edit = UI.editRow({value: folder.icon?.type === 'unicode' ? folder.icon.value : '', label: 'Emoji', maxLength: 32,
+      onCancel: () => sheet.close(), onSave: emoji => { sheet.close(); save({mode: 'custom', emoji}); }});
+    content.append(edit, UI.create('p', 'hint', 'Type one emoji with your keyboard.'));
+    sheet = UI.sheet({title, content});
+    edit.begin();
+  }
+  function uploadIcon(folder) {
+    const input = create('input');
+    input.type = 'file'; input.accept = 'image/*,.ico'; input.hidden = true;
+    input.addEventListener('cancel', () => input.remove());
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0]; input.remove();
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) { status('Choose an image up to 5 MB.'); return; }
+      const source = URL.createObjectURL(file);
+      try { await saveIconImage(folder.id, source); } finally { URL.revokeObjectURL(source); }
+    });
+    document.body.append(input); input.click();
+  }
+  const isBold = (s, folder) => (folder.nameFontWeight ?? 'default') === 'default' ? s.treeNameBoldDefault === true : folder.nameFontWeight === 'bold';
+  const isItalic = (s, folder) => (folder.nameFontStyle ?? 'default') === 'default' ? s.treeNameItalicDefault === true : folder.nameFontStyle === 'italic';
+  function fontMenu(s, folder) {
+    const set = change => command({type: 'SET_TREE_NAME_FONT', folderId: folder.id, ...change}, {quiet: true}).then(Boolean);
+    UI.sheet({title: 'Font: ' + folder.name, items: [
+      {label: 'Bold', icon: 'bold', keep: true, on: isBold(s, folder), run: on => set({weight: on ? 'bold' : 'normal'})},
+      {label: 'Italic', icon: 'italic', keep: true, on: isItalic(s, folder), run: on => set({style: on ? 'italic' : 'normal'})}]});
+  }
   async function newTab(placement) {
-    if (await confirmTabs('Open', 1, 'Open a new tab?')) {
-      return command({type: 'NEW_TAB', ...placement});
-    }
+    if (await confirmTabs('Open', 1, '', 'Open a new tab?')) await command({type: 'NEW_TAB', ...placement}, {quiet: true});
   }
   function folderMenu(s, folder) {
-    const isInbox = folder.id === s.inboxId, isTree = folder.type === 'tree';
-    // 0.9.3: New Tab at the end of this folder or Tree (Windows CD1, folder and Tree menus).
-    const entries = [['New Tab', () => newTab({folderId: folder.id})], ['New Subfolder', async () => {
-      const value = await promptName('Name for a folder inside "' + folder.name + '"');
-      if (value) await command({type: 'CREATE_FOLDER', parentId: folder.id, name: value});
-    }]];
+    const isInbox = folder.id === s.inboxId, isTree = folder.type !== 'folder';
+    // 16: no tab anywhere inside (empty folders may be there; they go too).
+    const inside = descendants(s, folder.id), empty = !s.activeTabs.some(t => inside.has(t.folderId));
+    const items = [{label: 'New tab', icon: 'plus', run: () => void newTab({folderId: folder.id})},
+      {label: 'New subfolder', icon: 'sub', run: () => newFolder(folder.id)}];
+    if (!isInbox) items.push({label: 'Rename', icon: 'edit', run: () => rename(folder)});
+    if (!isTree) items.push({label: 'Move to…', icon: 'move', run: () => moveScreen({folder})});
+    if (isTree || folderFavicons || customFolderIcons) items.push({label: 'Change icon', icon: 'image', run: () => iconMenu(folder)});
+    if (isTree) items.push({label: 'Font', icon: 'font', run: () => fontMenu(session(), folder)});
     if (!isInbox) {
-      entries.push([isTree ? 'Rename Tree' : 'Rename folder', async () => {
-        const value = await promptName('Rename "' + folder.name + '"', folder.name);
-        if (value) await command({type: 'RENAME_FOLDER', folderId: folder.id, name: value});
-      }]);
-      if (!isTree && !options.compact) entries.push(['Move folder', async () => {
-        const excluded = descendants(s, folder.id);
-        const choices = s.folders.filter(f => !excluded.has(f.id)).map(f => ({id: f.id, label: folderLabel(s, f)}));
-        const parentId = await ask({kind: 'parent', title: 'Move "' + folder.name + '" into', choices});
-        if (parentId) await command({type: 'MOVE_FOLDER', folderId: folder.id, parentId});
-      }]);
-      if (!options.compact) {
-        entries.push(null, ['Move up', () => command({type: 'REORDER_FOLDER', folderId: folder.id, direction: -1})]);
-        entries.push(['Move down', () => command({type: 'REORDER_FOLDER', folderId: folder.id, direction: 1})]);
-      }
-      entries.push(null, [isTree ? 'Delete empty Tree' : 'Delete empty folder', async () => {
-        if (await confirmAction('Delete the empty folder "' + folder.name + '"? This never closes browser tabs.', 'Delete'))
-          await command({type: 'DELETE_EMPTY_FOLDER', folderId: folder.id});
-      }, false, true]);
+      items.push({label: 'Move up', icon: 'up', run: () => void command({type: 'REORDER_FOLDER', folderId: folder.id, direction: -1})},
+        {label: 'Move down', icon: 'down', run: () => void command({type: 'REORDER_FOLDER', folderId: folder.id, direction: 1})});
+      if (empty) items.push({label: 'Delete', icon: 'trash', danger: true, run: () => void command({type: 'DELETE_EMPTY_FOLDER', folderId: folder.id}, {quiet: true})});
     }
-    if (isTree || (folder.type === 'folder' && (folderFavicons || customFolderIcons))) {
-      entries.push(null, ['Change Icon…', () => changeFolderIcon(folder)]);
-    }
-    if (isTree || isInbox) entries.push(null, ['Tree name font ›', anchor => {
-      showMenu(anchor, [['Use default', 'default'], ['Bold', 'bold'], ['Normal', 'normal']].map(([label, weight]) =>
-        [label, () => command({type: 'SET_TREE_NAME_FONT', folderId: folder.id, weight}), false, false,
-          (folder.nameFontWeight ?? 'default') === weight]));
-    }]);
-    return menu('Actions for ' + folder.name, entries);
+    UI.sheet({title: folder.name, items});
   }
-  async function activate(tab, link) {
-    if (link === 'linked' || link === 'linked-provisional') {
-      if (!await confirmTabs('Activate', 1)) return;
-      return request('FOCUS_TAB', {tabId: tab.id}).then(() => status('Requested activation of the linked browser tab. No tabs were moved or closed.', 'auto'), error => status(error.message));
-    }
+  const linkOf = tab => state.data.links?.[tab.id] || 'unlinked';
+  async function closeTab(tab) {
+    // A saved tab that isn't open in Vivaldi has no browser tab to close (CLOSE_TAB would refuse it), so it
+    // goes to Closed Tabs the same way as Close for selected tabs (CLOSE_TABS).
+    const linked = linkOf(tab) !== 'unlinked';
+    globalThis.ArboraDebug?.log('close-tab-menu-tapped', {linked});
+    if (!await confirmTabs('Close', 1, tabLabel(tab).slice(0, 80) + '\nIt goes to Closed Tabs.')) return;
+    await command(linked ? {type: 'CLOSE_TAB', tabId: tab.id, confirmed: true} : {type: 'CLOSE_TABS', tabIds: [tab.id], confirmed: true});
+  }
+  function tabMenu(tab) {
+    UI.sheet({title: tabLabel(tab), items: [
+      {label: 'New tab', icon: 'plus', run: () => void newTab({afterTabId: tab.id})},
+      {label: 'New folder', icon: 'sub', run: () => newFolder(tab.folderId, tab.id)},
+      {label: 'Move to…', icon: 'move', run: () => moveScreen({tabs: [tab]})},
+      {label: 'Copy URL', icon: 'copy', disabled: !tab.url, run: () => copyUrl(tab.url)},
+      {label: 'Move up', icon: 'up', run: () => void command({type: 'REORDER_TAB', tabId: tab.id, direction: -1})},
+      {label: 'Move down', icon: 'down', run: () => void command({type: 'REORDER_TAB', tabId: tab.id, direction: 1})},
+      {label: 'Close', icon: 'x', danger: true, run: () => void closeTab(tab)}]});
+  }
+  function duplicateMenu(tab, group) {
+    UI.sheet({title: tabLabel(tab), items: [
+      {label: 'Close others', icon: 'dup', run: async () => {
+        const others = group.filter(t => t.id !== tab.id).map(t => t.id);
+        if (!await confirmTabs('Close', others.length, 'Other duplicates of ' + tabLabel(tab).slice(0, 80))) return;
+        const result = await command({type: 'CLOSE_TABS', tabIds: others, confirmed: true}, {quiet: true});
+        if (result?.result) status('Closed ' + plural(result.result.closed, 'duplicate') + '.', 'auto');
+      }},
+      {label: 'Copy URL', icon: 'copy', disabled: !tab.url, run: () => copyUrl(tab.url)},
+      {label: 'Close this', icon: 'x', danger: true, run: () => void closeTab(tab)}]});
+  }
+
+  // ---- opening a saved tab ------------------------------------------------------------
+  async function activate(tab) {
+    const link = linkOf(tab);
     if (link === 'unlinked') return openInBrowser(tab);
-    status('This saved tab is waiting to be seen by Vivaldi.', 'auto');
+    if (link !== 'linked' && link !== 'linked-provisional') { status('This saved tab is waiting to be seen by Vivaldi.', 'auto'); return; }
+    if (!await confirmTabs('Open', 1, tabLabel(tab).slice(0, 80))) return;
+    try { await request('FOCUS_TAB', {tabId: tab.id}); } catch (error) { status(error.message.replace(/^Manager: /, '')); }
   }
   const openFeedback = new Map();
   async function openInBrowser(tab, source = 'tree') {
@@ -534,176 +468,71 @@ ManagerTreeUI.mount=function(options={}){
       }
       if (message) status(message);
     };
-    log('tapped', {busy: state.busy, dialogOpen: Boolean(pendingDialog)});
-    if (!ManagerTreeUI.savedOpenAllowed(tab.url)) { feedback('This browser page cannot be opened automatically. Open it manually in Vivaldi.'); log('unsupported-address'); return; }
-    if (state.busy || pendingDialog) {
-      feedback('Another Tree action is running. Tap Open again when it finishes.');
-      log('blocked-busy'); return;
-    }
+    log('tapped', {busy: state.busy});
+    if (!ManagerTreeUI.savedOpenAllowed(tab.url)) { feedback('Arbora can’t open this kind of page. Open it in Vivaldi yourself.'); log('unsupported-address'); return; }
+    if (state.busy) { feedback('Another Tree action is running. Tap again when it finishes.'); log('blocked-busy'); return; }
     feedback('');
-    const text = 'Open one new browser tab for "' + tabLabel(tab).slice(0, 80) + '"?' + (tab.url ? '\n' + tab.url.slice(0, 300) : '');
-    const confirmed = await confirmTabs('Open', 1, text);
-    if (!confirmed) { log('cancelled'); return; }
+    if (!await confirmTabs('Open', 1, tabLabel(tab).slice(0, 80))) { log('cancelled'); return; }
     log('confirmed');
     const result = await command({type:'OPEN_IN_BROWSER',tabId:tab.id,confirmed:true,activateIfAlreadyOpen:true},
-      {onError:message=>feedback(message)});
+      {onError:message=>feedback(message.replace(/^Manager: /, ''))});
     log(result ? 'completed' : 'failed', {opened: Boolean(result?.result?.opened), activatedExisting: Boolean(result?.result?.activatedExisting), activationFailed: Boolean(result?.result?.activationFailed)});
     if (result) openFeedback.delete(tab.id);
   }
-  function tabMenu(tab, link) {
-    // Same order as the Windows tab menu; Android lacks some browser actions, so they are greyed.
-    const open = link === 'linked' || link === 'linked-provisional';
-    const s = session();
-    return menu('Actions for tab ' + tabLabel(tab).slice(0, 60), () => [
-      // 0.9.3: New Tab opens directly under this tab (Windows CD1, tab menu).
-      ['New Tab', () => newTab({afterTabId: tab.id})], ['New Window', null, true], ['Duplicate', null, true], null,
-      [link === 'unlinked' ? 'Open in browser…' : 'Activate', () => activate(tab, link), !open && link !== 'unlinked'],
-      ['Reload', null, true], ['Hibernate', null, true], null,
-      ['Pin', null, true], null,
-      ['Rename', null, true], null,
-      ['Copy URL', () => copyUrl(tab.url), !tab.url],
-      ['Move to Folder', async () => {
-        const choices = (s?.folders || []).filter(f => f.id !== tab.folderId).map(f => ({id: f.id, label: folderLabel(s, f)}));
-        const folderId = await ask({kind: 'parent', title: 'Move "' + tabLabel(tab).slice(0, 60) + '" to', choices, acceptLabel: 'Move'});
-        if (folderId) await command({type: 'MOVE_TABS', folderId, tabIds: [tab.id]});
-      }],
-      ...(options.compact ? [] : [['Move up', () => command({type: 'REORDER_TAB', tabId: tab.id, direction: -1})],
-        ['Move down', () => command({type: 'REORDER_TAB', tabId: tab.id, direction: 1})]]), null,
-      ['Save as bookmark', null, true], ['Save all as Bookmark', null, true], null,
-      ['Save Session', null, true], null,
-      ['Close…', async () => {
-        // A saved tab that isn't open in Vivaldi has no browser tab to close: CLOSE_TAB would refuse it, so it
-        // goes to Closed Tabs the same way as Close in the selection bar (CLOSE_TABS).
-        const linked = (state.data?.links?.[tab.id] || 'unlinked') !== 'unlinked';
-        globalThis.ArboraDebug?.log('close-tab-menu-tapped', {linked});
-        const label = '"' + tabLabel(tab).slice(0, 80) + '"';
-        if (!linked) {
-          const text = label + ' isn’t open in Vivaldi. Move it to Closed Tabs with its original folder path?';
-          if (await confirmTabs('Close', 1, text)) await command({type: 'CLOSE_TABS', tabIds: [tab.id], confirmed: true});
-          return;
-        }
-        const text = 'Close the browser tab for ' + label + '? Its record moves to Closed Tabs with its original folder path, like Close on Windows.';
-        if (await confirmTabs('Close', 1, text)) await command({type: 'CLOSE_TAB', tabId: tab.id, confirmed: true});
-      }, false, true], null,
-      ['Expand All Folders', null, true], ['Collapse All Folders', null, true]
-    ]);
-  }
 
-  // ---- rows (v0.3.10 tree-row design) -----------------------------------------
-  function faviconUrl(pageUrl) {
-    try {
-      if (typeof pageUrl !== 'string' || !/^(https?|file|ftp):/i.test(pageUrl)) return null;
-      const url = new URL(chrome.runtime.getURL('/_favicon/'));
-      url.searchParams.set('pageUrl', pageUrl); url.searchParams.set('size', '32');
-      return url.toString();
-    } catch { return null; }
-  }
-  function row({title, icon = '▫', iconSrc = null, favicon = null, depth = 0, open = null, count = null, section = false, status: mark = '', cls = '', label = title, onActivate = null, onToggle = null, more = null, color = null}) {
-    const r = create('div', 'tree-row' + (section ? ' section' : '') + (cls ? ' ' + cls : ''));
-    r.style.setProperty('--depth', String(Math.min(depth, 12))); r.setAttribute('role', 'treeitem');
-    if (open !== null) r.setAttribute('aria-expanded', String(open));
-    const twist = create('button', 'twist'); twist.type = 'button'; twist.disabled = open === null;
-    twist.setAttribute('aria-label', open === true ? 'Collapse ' + title : open === false ? 'Expand ' + title : 'Not expandable');
-    if (open !== null) twist.setAttribute('aria-expanded', String(open));
-    twist.addEventListener('click', event => { event.stopPropagation(); onToggle?.(); });
-    const ico = create('span', 'node-icon'), fallback = create('span', 'icon-fallback', icon);
-    const src = iconSrc || faviconUrl(favicon);
-    if (src) { const img = create('img', iconSrc ? 'tree-icon-img' : 'site-favicon'); img.alt = ''; img.addEventListener('error', () => { img.remove(); ico.append(fallback); }, {once: true}); img.src = src; ico.append(img); }
-    else ico.append(fallback);
-    const text = create('button', 'node-text'); text.type = 'button'; text.setAttribute('aria-label', label);
-    const line = create('span', 'line', title);
-    if (color) line.style.color = color;
-    text.append(line);
-    if (onActivate) text.addEventListener('click', onActivate);
-    r.append(twist, ico, text);
-    if (mark) r.append(create('span', 'status-icon', mark));
-    if (count !== null) r.append(create('span', 'pill', count));
-    if (more) r.append(more);
-    return r;
-  }
-  function addActiveDot(row, tabId) {
-    if (tabId !== state.data.activeTabId) return;
-    const dot = create('span', 'active-indicator');
-    dot.setAttribute('role', 'img');
-    dot.setAttribute('aria-label', 'Active tab');
-    row.querySelector('.node-text').after(dot);
-  }
-
-  function renderTab(tab, depth) {
-    const link = state.data.links?.[tab.id] || 'unlinked';
-    const r = row({title: tabLabel(tab), favicon: tab.url, depth, cls: 'manager-tab-row link-' + link + (state.selected.has(tab.id) ? ' manager-selected' : ''),
-      status: link === 'unlinked' ? '○' : link === 'linked-not-observed' ? '◌' : '',
-      label: tabLabel(tab).slice(0, 80) + ' (' + LINK_TEXT[link] + ')', more: tabMenu(tab, link)});
-    addActiveDot(r, tab.id);
-    r.dataset.link = link;
+  // ---- rows -----------------------------------------------------------------------------
+  let heldUntil = 0; // the finger that held a row for selecting is lifted: that tap does nothing more
+  function renderTab(tab, depth, {note = '', menu = () => tabMenu(tab), find = ''} = {}) {
+    const link = linkOf(tab), title = tabLabel(tab), picked = state.selected.has(tab.id), selecting = state.selectionMode;
+    const byAddress = find && !title.toLowerCase().includes(find) && String(tab.url || '').toLowerCase().includes(find);
+    const r = UI.row({title, depth, find, note: byAddress ? tab.url.slice(0, 300) : note, cls: 'tab link-' + link + (picked ? ' picked' : '') + (tab.id === state.data.activeTabId ? ' active' : ''),
+      symbol: selecting ? (picked ? 'select' : 'box') : 'page', images: selecting ? [] : [UI.faviconUrl(tab.url)],
+      label: title.slice(0, 80) + (note ? ' in ' + note : '') + ' (' + LINK_TEXT[link] + ')', menuLabel: 'Actions for tab ' + title.slice(0, 60), menu: selecting ? null : menu});
+    r.dataset.tabId = tab.id; r.dataset.link = link;
     r.title = LINK_TEXT[link] + (tab.url ? ' · ' + tab.url.slice(0, 200) : ' · no saved address');
-    const btn = r.querySelector('.node-text');
-    btn.classList.add('manager-tab-button');
-    btn.setAttribute('aria-pressed', String(state.selected.has(tab.id)));
-    let pressTimer = null, longHeld = false;
-    const clearTimer = () => { if (pressTimer !== null) clearTimeout(pressTimer); pressTimer = null; };
-    btn.addEventListener('pointerdown', event => {
-      if (event.pointerType === 'mouse' || state.busy) return;
-      clearTimer(); longHeld = false;
+    const main = r.querySelector('.row-main');
+    if (selecting) { main.setAttribute('role', 'checkbox'); main.setAttribute('aria-checked', String(picked)); }
+    let pressTimer = null, held = false;
+    const clearTimer = () => { clearTimeout(pressTimer); pressTimer = null; };
+    main.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' || state.busy || state.selectionMode) return;
+      clearTimer(); held = false;
       pressTimer = setTimeout(() => {
-        longHeld = true; state.selectionMode = true; state.selected.add(tab.id);
-        btn.setAttribute('aria-pressed', 'true'); r.classList.add('manager-selected'); updateSelectionBar();
+        held = true; state.selectionMode = true; state.selected.add(tab.id);
+        r.classList.add('picked'); updateBar(); // the checkboxes appear once the finger is lifted, so the touch isn't cut
       }, 450);
     });
-    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(type, clearTimer);
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) main.addEventListener(type, () => {
+      clearTimer();
+      if (held) { held = false; heldUntil = Date.now() + 400; renderTree(); }
+    });
     r.addEventListener('contextmenu', event => {
       event.preventDefault(); clearTimer();
-      if (event.target.closest('.node-text') && !state.selected.has(tab.id)) toggleSelection(tab.id);
+      if (!held && Date.now() > heldUntil && event.target.closest('.row-main') && !state.selected.has(tab.id)) toggleSelection(tab.id);
     });
-    btn.addEventListener('click', async event => {
-      if (longHeld) { longHeld = false; return; }
-      if (state.busy) { if (link === 'unlinked') status('Another Tree action is running. Tap the saved tab again when it finishes.'); return; }
-      const activateSelected = tapSelects && state.selected.size === 1 && state.selected.has(tab.id);
-      if (event.ctrlKey || event.metaKey || ((state.selectionMode || tapSelects) && !activateSelected)) {
-        toggleSelection(tab.id);
-        return;
-      }
-      if (activateSelected) { clearSelection(); renderTree(); }
-      if (link === 'unlinked' && !ManagerTreeUI.savedOpenAllowed(tab.url)) { await openInBrowser(tab); return; }
-      if (link === 'unlinked' && Object.values(state.data.syncedOrder || {}).some(ids => ids.includes(tab.id))) {
-        await command({type:'OPEN_IN_BROWSER', tabId:tab.id, confirmed:true});
-        return;
-      }
-      if (link === 'unlinked') { await openInBrowser(tab); return; }
-      if (link !== 'linked' && link !== 'linked-provisional') { status('This saved tab is waiting to be seen by Vivaldi.', 'auto'); return; }
-      try {
-        if (!await confirmTabs('Activate', 1)) return;
-        await request('FOCUS_TAB', {tabId: tab.id});
-        status('Requested activation of the linked browser tab. No tabs were moved or closed.', 'auto');
-      } catch (error) { status(error.message); }
+    main.addEventListener('click', event => {
+      if (held || Date.now() < heldUntil) return;
+      if (state.busy) { status('Another Tree action is running. Tap again when it finishes.', 'auto'); return; }
+      const openPicked = tapSelects && state.selected.size === 1 && state.selected.has(tab.id);
+      if (!openPicked && (state.selectionMode || tapSelects || event.ctrlKey || event.metaKey)) { toggleSelection(tab.id); return; }
+      if (openPicked) { clearSelection(); renderTree(); }
+      void activate(tab);
     });
     return r;
   }
-  function sectionRow(container, id, title, icon, count, more = null) {
-    const key = 'section:' + id;
-    const open = Boolean(state.filter) || isExpanded(key);
-    const toggle = () => { if (!state.filter) setExpanded(key,!open); renderTree(); };
-    const r = row({title, icon, count, section: true, open, onActivate: toggle, onToggle: toggle, more});
+  function section(container, id, title, symbol, count, menu = null) {
+    const key = 'section:' + id, open = Boolean(state.filter) || isExpanded(key);
+    const r = UI.row({title, symbol, count, open, cls: 'section', menu,
+      onTap: () => { if (!state.filter) setExpanded(key, !open); renderTree(); }});
     r.dataset.section = id;
     container.append(r);
     return open;
   }
-  function hint(container, text) { container.append(create('p', 'hint', text)); }
-  const linkOf = tab => state.data.links?.[tab.id] || 'unlinked';
-  function viewRow(s, tab, extra = [], twoLines = false) {
-    const where = folderLabel(s, s.folders.find(f => f.id === tab.folderId) || {name: '?', parentId: null}, twoLines ? ' › ' : ' / ');
-    const r = row({title: twoLines ? tabLabel(tab) : tabLabel(tab) + ' · ' + where, favicon: tab.url, depth: 1, cls: 'manager-tab-row link-' + linkOf(tab) + (twoLines ? ' duplicate-detail-row' : ''),
-      label: tabLabel(tab).slice(0, 80) + ' in ' + where, onActivate: () => activate(tab, linkOf(tab)),
-      more: menu('Actions for ' + tabLabel(tab).slice(0, 60), [[linkOf(tab) === 'unlinked' ? 'Open in browser…' : 'Activate', () => activate(tab, linkOf(tab))], ...extra])});
-    if (twoLines) {
-      const text = r.querySelector('.node-text');
-      text.append(create('span', 'duplicate-path', where));
-    }
-    addActiveDot(r, tab.id);
-    return r;
+  function hint(container, text, depth = 0) {
+    const p = create('p', 'hint', text); p.style.setProperty('--depth', String(depth)); container.append(p);
   }
   // AD6: Duplicate Tabs, like Windows DU: saved tabs with the same page (same address, ?query included,
-  // and the same title). Shown only when there are duplicates. Close other duplicates keeps the tapped one.
+  // and the same title). Shown only when there are duplicates.
   function renderDuplicates(container, s) {
     const groups = new Map();
     for (const tab of s.activeTabs) {
@@ -714,108 +543,96 @@ ManagerTreeUI.mount=function(options={}){
     }
     const dupes = [...groups.values()].filter(g => g.length > 1);
     if (!dupes.length) return;
-    const box = create('div', 'manager-folder'); box.id = 'managerDuplicateTabs';
+    const box = create('div'); box.id = 'managerDuplicateTabs';
     container.append(box);
-    if (!sectionRow(box, 'duplicates', 'Duplicate Tabs', '⧉', dupes.reduce((n, g) => n + g.length, 0))) return;
-    for (const group of dupes) {
-      for (const tab of group) {
-        box.append(viewRow(s, tab, [['Close other duplicates', async () => {
-          const others = group.filter(t => t.id !== tab.id).map(t => t.id);
-          if (!await confirmTabs('Close', others.length, 'Close ' + others.length + ' other duplicates of "' + tabLabel(tab).slice(0, 60) + '"?')) return;
-          const result = await command({type: 'CLOSE_TABS', tabIds: others, confirmed: true}, {quiet: true});
-          if (result?.result) status('Closed ' + result.result.closed + ' other duplicate(s); kept this one.', 'auto');
-        }]], true));
-      }
+    if (!section(box, 'duplicates', 'Duplicate Tabs', 'dup', dupes.reduce((n, g) => n + g.length, 0))) return;
+    for (const group of dupes) for (const tab of group) {
+      const folder = s.folders.find(f => f.id === tab.folderId);
+      box.append(renderTab(tab, 1, {note: folder ? folderLabel(s, folder, ' › ') : '', menu: () => duplicateMenu(tab, group)}));
     }
   }
-  // AD6: Hibernated Tabs: saved tabs whose browser tab is hibernated. Tap opens it; Wake all loads them all.
-  function renderHibernated(container, s) {
-    const ids = new Set(state.data.hibernated || []);
-    const tabs = s.activeTabs.filter(t => ids.has(t.id));
-    if (!tabs.length) return;
-    const box = create('div', 'manager-folder'); box.id = 'managerHibernatedTabs';
-    container.append(box);
-    const wakeAll = async () => {
-      if (!await confirmTabs('Wake', tabs.length, 'Wake ' + tabs.length + ' hibernated tabs? They load again in the background.')) return;
-      const result = await command({type: 'WAKE_TABS', tabIds: tabs.map(t => t.id), confirmed: true}, {quiet: true});
-      if (result?.result) status('Woke ' + result.result.woken + ' tab(s).', 'auto');
-      void refresh();
-    };
-    if (!sectionRow(box, 'hibernated', 'Hibernated Tabs', '☾', tabs.length, menu('Actions for Hibernated Tabs', [['Wake all', wakeAll]]))) return;
-    for (const tab of tabs) box.append(viewRow(s, tab));
-  }
+  const tabMatches = (t, q) => !q || tabLabel(t).toLowerCase().includes(q) || String(t.url || '').toLowerCase().includes(q);
   function renderClosed(container, s, q) {
     const closed = [...s.closedTabs].sort((a, b) => b.closedAt.localeCompare(a.closedAt) || a.id.localeCompare(b.id));
-    const shown = closed.filter(t => !q || tabLabel(t).toLowerCase().includes(q) || String(t.url || '').toLowerCase().includes(q));
-    const box = create('div', 'manager-folder'); box.id = 'managerClosedTabs';
+    const shown = closed.filter(t => tabMatches(t, q));
+    if (q && !shown.length) return;
+    const box = create('div'); box.id = 'managerClosedTabs';
     container.append(box);
-    if (!sectionRow(box, 'closed', 'Closed Tabs', '↶', closed.length)) return;
-    if (!shown.length) hint(box, q ? 'No matching closed tabs.' : 'No closed tabs.');
-    const renderHistorical = (nodes, container, depth) => {
+    // 18: Delete on a closed tab, Tree or folder, and Clear all. A Tree or folder, and Clear all, ask first.
+    const forget = async (ids, title, ask) => {
+      if (!ids.length) return;
+      if (ask && !await UI.confirm({title: 'Delete ' + plural(ids.length, 'closed tab') + '?', accept: 'Delete', icon: 'trash', danger: true,
+        text: title + '. They can’t be reopened after this.'})) return;
+      if (state.pickedClosed && ids.includes(state.pickedClosed)) state.pickedClosed = null;
+      await command({type: 'DELETE_CLOSED', ids}, {quiet: true});
+    };
+    const clearAll = () => void (async () => {
+      if (!closed.length || !await UI.confirm({title: 'Delete all ' + plural(closed.length, 'closed tab') + '?', accept: 'Delete', icon: 'trash', danger: true,
+        text: 'Closed Tabs will be empty. They can’t be reopened after this.'})) return;
+      state.pickedClosed = null;
+      await command({type: 'DELETE_CLOSED', all: true}, {quiet: true});
+    })();
+    const sectionMenu = closed.length && !state.selectionMode ? () => UI.sheet({title: 'Closed Tabs', columns: 2,
+      items: [{label: 'Clear all', icon: 'trash', danger: true, run: clearAll}]}) : null;
+    if (!section(box, 'closed', 'Closed Tabs', 'closed', closed.length, sectionMenu)) return;
+    if (!shown.length) hint(box, 'No closed tabs.', 1);
+    const closedRow = (tab, depth) => {
+      const title = tabLabel(tab), picked = state.pickedClosed === tab.id;
+      const byAddress = q && !title.toLowerCase().includes(q);
+      const r = UI.row({title, depth, find: q, note: byAddress ? String(tab.url || '').slice(0, 300) : '', images: [UI.faviconUrl(tab.url)], cls: 'closed' + (picked ? ' picked' : ''),
+        label: 'Reopen ' + title.slice(0, 60), menuLabel: 'Actions for closed tab ' + title.slice(0, 60),
+        menu: state.selectionMode ? null : () => UI.sheet({title, columns: 2, items: [{label: 'Copy URL', icon: 'copy', disabled: !tab.url, run: () => copyUrl(tab.url)},
+          {label: 'Delete', icon: 'trash', danger: true, run: () => void forget([tab.id], title, false)}]}),
+        onTap: async () => {
+          if (state.selectionMode) return; // Move to… and Close are for open and saved tabs
+          if (tapSelects && !picked) { state.pickedClosed = tab.id; renderTree(); return; }
+          if (await confirmTabs('Reopen', 1, title.slice(0, 80))) { state.pickedClosed = null; await command({type:'REOPEN_AND_OPEN',tabId:tab.id,confirmed:true}); }
+        }});
+      r.title = 'Closed ' + tab.closedAt.slice(0, 16).replace('T', ' ');
+      return r;
+    };
+    // A Tree or folder here deletes every closed tab under it, also the older ones not shown.
+    const under = new Map();
+    const gather = nodes => nodes.flatMap(node => {
+      if (node.kind !== 'branch') return [node.tab.id];
+      const ids = gather(node.children); under.set(node.key, ids); return ids;
+    });
+    gather(ManagerTreeUI.closedHierarchy(shown));
+    const historical = (nodes, depth) => {
       for (const node of nodes) {
-        if (node.kind === 'branch') {
-          const key = 'closed-path:' + node.key;
-          const open = Boolean(q) || isExpanded(key);
-          const toggle = () => { if (!q) setExpanded(key,!open); renderTree(); };
-          const branch = create('div','manager-folder closed-branch');
-          branch.append(row({title:node.name,icon:'📁',depth,open,count:node.count,onToggle:toggle,onActivate:toggle}));
-          container.append(branch);
-          if(open) renderHistorical(node.children,branch,depth+1);
-          continue;
-        }
-        const tab=node.tab;
-        const names = Array.isArray(tab.sourcePath) && tab.sourcePath.length ? tab.sourcePath.map(f => f.name)
-          : Array.isArray(tab.sourcePathNames) ? tab.sourcePathNames : [];
-        const where = names.length ? names.join(' / ') : 'unknown place';
-        const reopen = async () => {
-          if (await confirmTabs('Reopen', 1, 'Reopen "' + tabLabel(tab).slice(0, 80) + '" in its original folder?'))
-            await command({type:'REOPEN_AND_OPEN',tabId:tab.id,confirmed:true});
-        };
-        const r = row({title: tabLabel(tab), favicon: tab.url, depth, label: 'Reopen ' + tabLabel(tab).slice(0, 60) + ' in the Tree',
-          more: menu('Actions for closed tab ' + tabLabel(tab).slice(0, 60), [['Reopen', reopen], ['Copy URL', () => copyUrl(tab.url), !tab.url]])});
-        r.title = 'Closed ' + tab.closedAt.slice(0, 16).replace('T', ' ') + ' · from ' + where;
-        r.querySelector('.node-text').addEventListener('click', () => void reopen());
-        container.append(r);
+        if (node.kind !== 'branch') { box.append(closedRow(node.tab, depth)); continue; }
+        const key = 'closed-path:' + node.key, open = Boolean(q) || isExpanded(key);
+        const ids = under.get(node.key) || [];
+        box.append(UI.row({title: node.name, symbol: depth === 1 ? 'tree' : 'folder', cls: 'holder', depth, open, count: node.count,
+          menu: state.selectionMode ? null : () => UI.sheet({title: node.name, columns: 2,
+            items: [{label: 'Delete', icon: 'trash', danger: true, run: () => void forget(ids, '“' + node.name + '” and everything in it', true)}]}),
+          onTap: () => { if (!q) setExpanded(key, !open); renderTree(); }}));
+        if (open) historical(node.children, depth + 1);
       }
     };
-    const displayed=ManagerTreeUI.closedDisplayRows(shown,closedShown);
-    renderHistorical(ManagerTreeUI.closedHierarchy(displayed),box,1);
-    if (shown.length > displayed.length) hint(box, 'Showing the latest ' + displayed.length + ' of ' + shown.length + '. Search to find older ones.');
+    const displayed = ManagerTreeUI.closedDisplayRows(shown, closedShown);
+    historical(ManagerTreeUI.closedHierarchy(displayed), 1);
+    if (shown.length > displayed.length) hint(box, 'Showing the latest ' + displayed.length + ' of ' + shown.length + '. Search to find older ones.', 1);
   }
-  function renderStacks() {
-    const list = $('managerNativeCopyList');
-    if (!list) return;
-    list.replaceChildren();
-    const stacks = state.data?.stacks || [];
-    if (!stacks.length) { list.append(create('p', 'hint', 'No named native stacks were available in this observation.')); return; }
-    for (const stack of stacks) {
-      // Read-only reference: plain rows, no controls.
-      const r = create('div', 'tree-row'); r.style.setProperty('--depth', '0');
-      r.append(create('span', 'twist'), create('span', 'node-icon', '▤'), create('span', 'node-text', stack.title + (stack.metadataAvailable ? '' : ' · name unavailable')), create('span', 'pill', stack.count));
-      list.append(r);
-    }
-  }
+  // Above the Tree: only problems, and saved tabs that aren't open.
   function renderNotices() {
     const box = $('managerWarnings');
     box.replaceChildren();
-    const d = state.data, s = session();
-    const lines = [];
-    if (d.notices?.nativeOpenReviewRequired) lines.push(
-      'A browser tab may have opened without a saved Tree link. Review the open tabs before trying to open another. Automatic adoption is paused in this browser session.');
-    if (d.pendingNativeTabs) lines.push(d.pendingNativeTabs + ' browser tab(s) will join your Tree shortly (Arbora first matches tabs Vivaldi restores).');
-    if (d.notices?.evictedCount) lines.push(d.notices.evictedCount + ' oldest closed tab(s) were removed to stay within the Closed Tabs limit.');
-    if (d.notices?.runtimeReset) lines.push('Browser-tab links were reset after damaged local state; the Tree itself was kept.');
-    if (options.compact && d.caveat) lines.push(d.caveat);
-    for (const line of lines) {
-      if (warningsDismissed.includes(line)) continue;
-      const n = create('div', 'notice', line);
-      n.append(dismissButton('Dismiss this message', () => {
-        warningsDismissed = [...warningsDismissed.filter(t => t !== line), line].slice(-20);
+    if (!session()) return;
+    const n = state.data.notices || {}, lines = [];
+    if (n.nativeOpenReviewRequired) lines.push('Vivaldi may have opened a tab that Arbora couldn’t link. Check your open tabs before opening another. New tabs don’t join the Tree until Vivaldi restarts.');
+    if (n.evictedCount) lines.push('The oldest closed tabs were removed (' + n.evictedCount + ') to stay within the Closed Tabs limit.');
+    if (n.runtimeReset) lines.push('The links to open tabs were damaged and were reset. Your Trees were kept.');
+    for (const text of lines) {
+      if (warningsDismissed.includes(text)) continue;
+      const line = create('div', 'notice');
+      line.append(create('span', '', text), dismissButton('Dismiss this message', () => {
+        warningsDismissed = [...warningsDismissed.filter(t => t !== text), text].slice(-20);
         try { localStorage.setItem(WARNINGS_DISMISSED_KEY, JSON.stringify(warningsDismissed)); } catch (_) { /* this page only */ }
         globalThis.ArboraDebug?.log('warning-dismissed');
-        n.remove();
+        line.remove();
       }));
-      box.append(n);
+      box.append(line);
     }
     const notOpen = notOpenCount();
     renderOpenAllStatus();
@@ -823,17 +640,16 @@ ManagerTreeUI.mount=function(options={}){
       // Open all in progress: a one-line bar (open/total, Stop, × to hide it). The full text is in Settings › Status.
       if (openRun && !openRun.hidden) box.append(openProgressBar());
       else if (!openRun) box.append(openProgressBar(openLinger, true));
-    } else if (notOpen && notOpenDismissed !== notOpen) {
-      const n = create('div', 'notice', notOpen + ' saved tab' + (notOpen === 1 ? ' is' : 's are') + ' not open. ');
-      n.dataset.notOpen = String(notOpen);
-      const close = create('button', 'close', '×'); close.type = 'button';
-      close.setAttribute('aria-label', 'Hide this message (Open all stays in Settings › Status)');
-      close.addEventListener('click', () => {
-        notOpenDismissed = notOpen;
-        try { localStorage.setItem(NOT_OPEN_DISMISSED_KEY, String(notOpen)); } catch (_) { /* this page only */ }
-        renderNotices();
-      });
-      n.append(openAllButton(notOpen), close, notOpenList('notice')); box.append(n);
+    } else if (notOpen && notOpenDismissed !== notOpen && !state.selectionMode) {
+      const line = create('div', 'notice');
+      line.dataset.notOpen = String(notOpen);
+      line.append(create('span', '', notOpen + ' saved tab' + (notOpen === 1 ? ' is' : 's are') + ' not open.'), openAllButton(notOpen),
+        dismissButton('Hide this message (Open all stays in Settings › Status)', () => {
+          notOpenDismissed = notOpen;
+          try { localStorage.setItem(NOT_OPEN_DISMISSED_KEY, String(notOpen)); } catch (_) { /* this page only */ }
+          renderNotices();
+        }));
+      box.append(line);
     }
   }
   // AD2: the "not open" message can be hidden with ×; it comes back when the number changes. A view
@@ -846,12 +662,12 @@ ManagerTreeUI.mount=function(options={}){
     return s ? s.activeTabs.filter(t => (state.data.links?.[t.id] || 'unlinked') === 'unlinked' && t.url) : [];
   }
   function notOpenCount() { return notOpenTabs().length; }
-  const missingExpanded={notice:true,status:true};
-  function notOpenList(surface) {
+  let missingExpanded=false;
+  function notOpenList() {
     const s=session(),tabs=notOpenTabs();
     const details=create('details','not-open-details');
-    details.open=missingExpanded[surface];
-    details.addEventListener('toggle',()=>{ missingExpanded[surface]=details.open; });
+    details.open=missingExpanded;
+    details.addEventListener('toggle',()=>{ missingExpanded=details.open; });
     details.append(create('summary','','Saved tabs and locations'));
     const manual=tabs.filter(t=>!ManagerTreeUI.savedOpenAllowed(t.url)).length;
     if (manual) details.append(create('p','muted',manual+' browser page(s) cannot be opened automatically. Open them manually in Vivaldi.'));
@@ -868,7 +684,7 @@ ManagerTreeUI.mount=function(options={}){
       message.dataset.savedOpenFeedback=tab.id;
       message.setAttribute('role','status');
       label.append(message);
-      open.addEventListener('click',()=>void openInBrowser(tab,'not-open-'+surface));
+      open.addEventListener('click',()=>void openInBrowser(tab,'not-open-status'));
       row.append(label,open);list.append(row);
     }
     details.append(list);return details;
@@ -879,7 +695,7 @@ ManagerTreeUI.mount=function(options={}){
     b.addEventListener('click', async () => {
       const eligible=notOpenTabs().filter(t=>ManagerTreeUI.savedOpenAllowed(t.url)).length;
       if (!eligible) return;
-      if (await confirmTabs('Open', eligible, 'Open ' + eligible + ' saved tab(s) in Vivaldi one at a time? Each tab finishes loading before the next opens, in the background. You can stop at any time.'))
+      if (await confirmTabs('Open', eligible, 'Open ' + eligible + ' saved tabs in Vivaldi, one at a time? Each tab finishes loading before the next opens, in the background. You can stop at any time.'))
         await openAllPaced(eligible);
     });
     return b;
@@ -903,7 +719,7 @@ ManagerTreeUI.mount=function(options={}){
     line.setAttribute('aria-valuemin', '0');
     line.setAttribute('aria-valuemax', String(run.total));
     line.setAttribute('aria-valuenow', String(run.done));
-    const bar = create('div', 'bar'), fill = create('span');
+    const bar = create('div', 'track'), fill = create('span');
     fill.style.width = (run.total ? Math.round(100 * run.done / run.total) : 0) + '%';
     bar.append(fill);
     const close = create('button', 'close', '×'); close.type = 'button';
@@ -923,7 +739,7 @@ ManagerTreeUI.mount=function(options={}){
       if (notOpen) {
         const line = create('p', '', notOpen + ' saved tab' + (notOpen === 1 ? ' is' : 's are') + ' not open. ');
         line.append(openAllButton(notOpen));
-        box.append(line, notOpenList('status'));
+        box.append(line, notOpenList());
       }
       box.append(create('p', 'muted', openAllLast));
       return;
@@ -944,7 +760,38 @@ ManagerTreeUI.mount=function(options={}){
     }
     return 'timeout';
   }
-  async function openAllPaced(total) {
+  /** Opens something from Synced tabs or a session with its structure. `apply(folderId)` adds it to the Tree and answers
+   *  {created, open, already, manual}; then its tabs open one after another. `stay`: a single tab, the page doesn't change. */
+  let adding = false;
+  async function openFrom({title, count, asksPlace = false, back, stay = false, apply}) {
+    if (!stay && (openRun || adding)) { status('Arbora is still opening tabs. Wait until it finishes, or tap Stop.'); return; }
+    if (await ManagerTreeUI.needsTabConfirmation(count) &&
+        !await UI.confirm({title: 'Open ' + tabs(count) + '?', text: title, accept: 'Open', icon: 'go'})) return;
+    const folderId = asksPlace ? await choosePlace(title, back) : null;
+    if (asksPlace && !folderId) return;
+    let added;
+    adding = true;
+    try { added = await apply(folderId); }
+    catch (error) { status(String(error?.message || error).replace(/^(Manager|Sync): /, '')); return; }
+    finally { adding = false; }
+    if (stay) {
+      while (state.busy) await sleep(100);
+      if (added.open.length) {
+        if ((await command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, tabIds: added.open}, {quiet: true}))?.result?.opened) status('Opened in Dynamic.', 'auto');
+      } else if (added.already) status('This page is already open, in Dynamic.', 'auto');
+    } else {
+      for (const id of [folderId, ...added.created]) if (id) setExpanded('folder:' + id, true);
+      globalThis.ArboraDashboardShow('tree');
+      await refresh();
+      const first = added.created[0];
+      if (first) treeBox.querySelector('[data-folder-id="' + first + '"]')?.scrollIntoView({block: 'start'});
+      if (added.open.length) await openAllPaced(added.open.length, added.open);
+      else if (added.already) status('Added. Its pages were already open.', 'auto');
+    }
+    if (added.manual) status(plural(added.manual, 'page') + ' can’t be opened by Arbora. Open ' + (added.manual === 1 ? 'it' : 'them') + ' in Vivaldi yourself.');
+  }
+  /** `tabIds`: only these, in this order; without it, every saved tab that isn't open. */
+  async function openAllPaced(total, tabIds) {
     if (openRun) return;
     clearTimeout(lingerTimer); openLinger = null;
     openRun = {done: 0, total, stopping: false};
@@ -955,7 +802,7 @@ ManagerTreeUI.mount=function(options={}){
       while (!openRun.stopping) {
         // Another command is running (command() would skip this one): wait for it instead of stopping.
         if (state.busy) { await new Promise(resolve => setTimeout(resolve, 150)); continue; }
-        const result = await command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true}, {quiet: true});
+        const result = await command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, ...(tabIds && {tabIds})}, {quiet: true});
         const r = result?.result;
         if (!r) { ended = 'failed'; break; }      // command() already showed the error
         if (!r.opened) break;                      // nothing left
@@ -978,7 +825,7 @@ ManagerTreeUI.mount=function(options={}){
       }
       renderNotices();
       // On a failure command() has already shown the reason; keep it on screen.
-      const summary = ended === 'stopped' ? 'Stopped after opening ' + done + ' tab(s).' : ended === 'failed' ? 'Stopped after ' + done + ' tab(s): a tab could not be opened.' : 'Opened ' + done + ' saved tab(s), one at a time.';
+      const summary = ended === 'stopped' ? 'Stopped after opening ' + tabs(done) + '.' : ended === 'failed' ? 'Stopped after ' + tabs(done) + ': a tab could not be opened.' : 'Opened ' + tabs(done) + '.';
       openAllLast = summary + ' (' + new Date().toLocaleTimeString() + ')';
       renderOpenAllStatus();
       if (ended !== 'failed') status(summary, 'auto');
@@ -989,241 +836,305 @@ ManagerTreeUI.mount=function(options={}){
   // A Tree or folder icon: emoji text, or an image kept in the session's assets (PNG/WebP).
   // A Tree's colour tints its name, as on Windows (Sync YT4).
   function folderIcon(s, folder) {
+    const isFolder = folder.type === 'folder', symbol = isFolder ? 'folder' : 'tree';
     const color = folder.type === 'tree' && /^#[\da-f]{6}$/i.test(folder.color || '') ? folder.color : null;
-    if (folder.type === 'folder' && !(folder.iconMode === 'custom' ? customFolderIcons :
-      folder.iconMode ? folderFavicons : customFolderIcons)) return {icon: '📁', color};
-    if (folder.icon?.type === 'unicode') return {icon: folder.icon.value, color};
-    if (folder.icon?.type === 'asset') {
-      const asset = (s.assets || []).find(a => a.id === folder.icon.assetId);
-      if (asset && /^image\/(png|webp)$/.test(asset.mime)) return {icon: '📁', iconSrc: 'data:' + asset.mime + ';base64,' + asset.base64, color};
-    }
-    return {icon: '📁', color};
+    if (isFolder && !(folder.iconMode && folder.iconMode !== 'custom' ? folderFavicons : customFolderIcons)) return {symbol, color};
+    if (folder.icon?.type === 'unicode') return {symbol, emoji: folder.icon.value, color};
+    const asset = folder.icon?.type === 'asset' && (s.assets || []).find(a => a.id === folder.icon.assetId);
+    if (asset && /^image\/(png|webp)$/.test(asset.mime)) return {symbol, images: ['data:' + asset.mime + ';base64,' + asset.base64], color};
+    return {symbol, color};
   }
-  function folderNode(container, s, folder, depth, inherited, q) {
-    const tabMatches = t => !q || tabLabel(t).toLowerCase().includes(q) || String(t.url || '').toLowerCase().includes(q);
-    const matchesFolder = f => !q || f.name.toLowerCase().includes(q) ||
-      folderTabs(s, f.id).some(tabMatches) || childFolders(s, f.id).some(matchesFolder);
-    const wrapper = create('div', 'manager-folder');
-    wrapper.dataset.folderType = folder.type;
-    const key = 'folder:' + folder.id;
-    const open = isExpanded(key) || Boolean(q);
-    const includeAll = inherited || Boolean(q && folder.name.toLowerCase().includes(q));
-    const toggle = () => { if (!q) setExpanded(key,!open); renderTree(); };
-    const inside = descendants(s, folder.id);
-    const r = row({title: folder.name, ...folderIcon(s, folder), depth, open, onToggle: q ? null : toggle,
-      onActivate: q ? null : toggle, count: s.activeTabs.filter(t => inside.has(t.folderId)).length, cls: 'manager-folder-head', more: folderMenu(s, folder)});
-    r.querySelector('.node-text').classList.add('manager-folder-name');
-    if (folder.type !== 'folder') {
-      const weight = folder.nameFontWeight ?? 'default';
-      if (weight !== 'default' || typeof s.treeNameBoldDefault === 'boolean')
-        r.querySelector('.node-text').style.fontWeight = weight === 'bold' || (weight === 'default' && s.treeNameBoldDefault) ? '700' : '400';
-      r.addEventListener('contextmenu', event => { event.preventDefault(); r.querySelector('.more')?.click(); });
-    }
-    r.querySelector('.twist').classList.add('manager-folder-toggle');
-    if (q) r.querySelector('.twist').disabled = true;
-    wrapper.append(r);
-    container.append(wrapper);
-    if (!open) return;
-    const tabs = folderTabs(s, folder.id).filter(t => includeAll || tabMatches(t));
-    const children = childFolders(s, folder.id).filter(f => includeAll || matchesFolder(f));
-    if (!tabs.length && !children.length) wrapper.append(create('p', 'hint', folder.id === s.inboxId ? INBOX_LABEL + ' is empty.' : q ? 'No matches here.' : 'Empty folder'));
-    const rows = [...children, ...tabs];
+  /** Subfolders and tabs of a folder, in the order they are shown. */
+  function folderItems(s, folder, children, list) {
+    const rows = [...children, ...list];
     const order = state.data.syncedOrder?.[folder.id];
-    const explicit = s.mixedOrder?.find(entry=>entry.folderId===folder.id);
+    const explicit = s.mixedOrder?.find(entry => entry.folderId === folder.id);
     if (explicit) {
-      const ranks = new Map(explicit.children.map((id,i)=>[id,i]));
-      rows.sort((a,b)=>(ranks.get(a.id) ?? Infinity)-(ranks.get(b.id) ?? Infinity));
+      const ranks = new Map(explicit.children.map((id, i) => [id, i]));
+      rows.sort((a, b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity));
     } else if (Array.isArray(order)) {
       // Preserve the folder/tab slots from sync, respecting subsequent same-kind reorders.
       const slots = new Map(order.map((id, index) => [id, index]));
       const ranks = new Map();
-      for (const group of [children, tabs]) {
+      for (const group of [children, list]) {
         const known = group.filter(item => slots.has(item.id));
-        const positions = known.map(item => slots.get(item.id)).sort((a,b) => a-b);
-        known.forEach((item,i) => ranks.set(item.id, positions[i]));
+        const positions = known.map(item => slots.get(item.id)).sort((a, b) => a - b);
+        known.forEach((item, i) => ranks.set(item.id, positions[i]));
       }
-      rows.sort((a,b) => (ranks.get(a.id) ?? -1) - (ranks.get(b.id) ?? -1));
+      rows.sort((a, b) => (ranks.get(a.id) ?? -1) - (ranks.get(b.id) ?? -1));
     }
-    for (const item of rows) {
-      if (item.type) folderNode(wrapper, s, item, depth + 1, includeAll, q);
-      else wrapper.append(renderTab(item, depth + 1));
+    return rows;
+  }
+  function folderNode(container, s, folder, depth, inherited, q) {
+    const nameMatches = f => f.name.toLowerCase().includes(q);
+    const matchesFolder = f => !q || nameMatches(f) || folderTabs(s, f.id).some(t => tabMatches(t, q)) || childFolders(s, f.id).some(matchesFolder);
+    const key = 'folder:' + folder.id, open = isExpanded(key) || Boolean(q);
+    const includeAll = inherited || Boolean(q && nameMatches(folder));
+    const box = create('div'); box.dataset.folderId = folder.id; box.dataset.folderType = folder.type;
+    container.append(box);
+    const edit = state.edit;
+    if (edit?.kind === 'rename' && edit.id === folder.id) box.append(editRowAt(depth));
+    else {
+      const inside = descendants(s, folder.id), isTree = folder.type !== 'folder';
+      const r = UI.row({title: folder.name, ...folderIcon(s, folder), depth, open, find: q, cls: 'holder',
+        count: s.activeTabs.filter(t => inside.has(t.folderId)).length, bold: isTree ? isBold(s, folder) : null, italic: isTree && isItalic(s, folder),
+        onTap: () => { if (!q) { setExpanded(key, !open); renderTree(); } }, menu: state.selectionMode ? null : () => folderMenu(session(), folder)});
+      r.addEventListener('contextmenu', event => { event.preventDefault(); if (!state.selectionMode) folderMenu(session(), folder); });
+      box.append(r);
     }
+    if (!open) return;
+    const list = folderTabs(s, folder.id).filter(t => includeAll || tabMatches(t, q));
+    const children = childFolders(s, folder.id).filter(f => includeAll || matchesFolder(f));
+    const creating = edit?.kind === 'new' && edit.parentId === folder.id;
+    if (!list.length && !children.length && !creating && !q) hint(box, 'Empty', depth + 1);
+    let placed = false;
+    for (const item of folderItems(s, folder, children, list)) {
+      if (item.type) folderNode(box, s, item, depth + 1, includeAll, q);
+      else box.append(renderTab(item, depth + 1, {find: q}));
+      if (creating && edit.afterId === item.id) { box.append(editRowAt(depth + 1)); placed = true; }
+    }
+    if (creating && !placed) box.append(editRowAt(depth + 1));
   }
   function renderTree() {
-    const container = $('managerTree');
-    const scroll = container.scrollTop;
-    container.replaceChildren();
+    const typing = state.edit?.row.contains(document.activeElement) ? document.activeElement : null;
+    const scroll = treeBox.scrollTop;
+    treeBox.replaceChildren();
     if (!state.data) return;
     const s = session();
-    const fontDefault = $('treeNameBoldDefault');
-    if (fontDefault) { fontDefault.disabled = !s; fontDefault.checked = s?.treeNameBoldDefault === true; }
+    const bold = $('treeNameBoldDefault'), italic = $('treeNameItalicDefault'), example = $('treeNameExample');
+    bold.disabled = italic.disabled = !s;
+    bold.checked = s?.treeNameBoldDefault === true; italic.checked = s?.treeNameItalicDefault === true;
+    example.style.fontWeight = bold.checked ? '700' : '400'; example.style.fontStyle = italic.checked ? 'italic' : 'normal';
     if (!s) {
-      container.append(create('p', 'empty', STORE_TEXT[state.data.store?.status] || STORE_TEXT.unavailable));
-      renderStacks(); updateSelectionBar();
+      treeBox.append(create('p', 'empty', STORE_TEXT[state.data.store?.status] || STORE_TEXT.unavailable));
+      updateBar();
       return;
     }
     const q = state.filter.toLowerCase();
     const linked = Object.values(state.data.links || {}).filter(link => link === 'linked' || link === 'linked-provisional').length;
     $('managerCounts').textContent = s.activeTabs.length + ' saved · ' + linked + ' open · ' + s.closedTabs.length + ' closed' +
       (state.data.pendingNativeTabs ? ' · ' + state.data.pendingNativeTabs + ' being added' : '');
-    // Tabs wait out the post-restart settle time, then join Inbox; look again once it has passed.
+    // Tabs wait out the post-restart settle time, then join Dynamic; look again once it has passed.
     clearTimeout(state.settleTimer);
-    if (state.data.pendingNativeTabs) state.settleTimer = setTimeout(() => void refresh(), 31000);
-    // The Inbox always shows; Trees follow in their saved order (only matching ones while searching).
-    const matches = f => !q || f.name.toLowerCase().includes(q) || childFolders(s, f.id).some(matches) ||
-      folderTabs(s, f.id).some(t => tabLabel(t).toLowerCase().includes(q) || String(t.url || '').toLowerCase().includes(q));
-    const mine = create('div', 'manager-folder'); mine.id = 'managerMyTrees';
-    container.append(mine);
-    if (sectionRow(mine, 'mine', 'My Trees', '▦', s.activeTabs.length, menu('Actions for My Trees', toolEntries))) {
-      for (const folder of childFolders(s, null)) {
-        if (folder.id === s.inboxId || matches(folder)) folderNode(mine, s, folder, 1, false, q);
-      }
+    if (state.data.pendingNativeTabs) state.settleTimer = setTimeout(() => void refresh({preserveSelection: true}), 31000);
+    const matches = f => !q || f.name.toLowerCase().includes(q) || childFolders(s, f.id).some(matches) || folderTabs(s, f.id).some(t => tabMatches(t, q));
+    const mine = create('div'); mine.id = 'managerMyTrees';
+    treeBox.append(mine);
+    for (const folder of childFolders(s, null)) if (matches(folder)) {
+      // Settings › Appearance › Line between Trees (not shown when the style is None)
+      if (mine.childElementCount) { const line = create('div', 'tree-line'); line.setAttribute('aria-hidden', 'true'); mine.append(line); }
+      folderNode(mine, s, folder, 0, false, q);
     }
-    if (!options.compact && !q) { renderDuplicates(container, s); renderHibernated(container, s); }
-    renderClosed(container, s, q);
+    if (state.edit?.kind === 'new' && state.edit.parentId === null) mine.append(editRowAt(0));
+    if (!q) renderDuplicates(treeBox, s);
+    renderClosed(treeBox, s, q);
+    if (q && !treeBox.querySelector('.tree-row')) treeBox.append(create('p', 'empty', 'No matches'));
     renderNotices();
-    renderStacks();
-    updateSelectionBar();
-    container.scrollTop = scroll;
+    updateBar();
+    treeBox.scrollTop = scroll;
+    lastScroll = treeBox.scrollTop; lastHeight = treeBox.clientHeight;
+    if (typing?.isConnected) typing.focus({preventScroll: true});
   }
-  function toolEntries() {
-    return [
-      ['New Tree', createTree],
-      [state.selectionMode ? 'Stop selecting tabs' : 'Select tabs', () => $('managerSelect').click()], null,
-      ...(options.tools || []), ...(globalThis.ArboraDashboardShow ? [['Native stacks', () => globalThis.ArboraDashboardShow('stacks')], ['Settings and files', () => globalThis.ArboraDashboardShow('settings')]] : []),
-      null, ['Expand All Folders', () => { for (const f of session()?.folders || []) setExpanded('folder:' + f.id,true); renderTree(); }],
-      ['Collapse All Folders', () => { for (const f of session()?.folders || []) setExpanded('folder:' + f.id,false); renderTree(); }]
-    ];
-  }
-  $('treeNameBoldDefault')?.addEventListener('change', async event => {
-    await command({type: 'SET_TREE_NAME_FONT', boldDefault: event.target.checked});
-    renderTree(); // Reset the control to durable state if the write failed.
-  });
-  $('managerTools')?.addEventListener('click', event => { event.stopPropagation(); showMenu(event.currentTarget, toolEntries()); });
-  $('managerClearSearch')?.addEventListener('click', () => { $('managerSearch').value = ''; state.filter = ''; renderTree(); $('managerSearch').focus(); });
-  try {
-    // Local test builds carry "rev.N" in version_name (e.g. "0.8.4 rev.2"); show the version first so it isn't cut off on a phone.
-    const manifest = chrome.runtime.getManifest?.();
-    const version = manifest?.version_name || manifest?.version;
-    if (version && $('managerVersion')) $('managerVersion').textContent = 'v' + version + ' · Tab and session manager';
-    if (version) document.title = 'Arbora ' + version;
-  } catch { /* optional */ }
 
-  async function refresh({preserveSelection = false} = {}) {
-    try {
-      const data = await request('STATE');
-      state.data = withInboxLabel(data);
-      void timing(data).catch(() => {});
-      if ($('scanStatus')) $('scanStatus').textContent = 'Live';
-      // A new observation can follow a browser restart: never act on a stale selection.
-      if (!preserveSelection) clearSelection();
-      renderTree();
-      options.onState?.(data);
-      const s = data.session;
-      const linked = Object.values(data.links || {}).filter(link => link === 'linked' || link === 'linked-provisional').length;
-      const coverage = s ? data.queriedTabs + ' eligible browser tabs observed now; ' + s.activeTabs.length + ' tabs in the Tree; ' +
-        linked + ' linked now; ' + s.closedTabs.length + ' closed. Coverage remains provisional.'
-        : (STORE_TEXT[data.store?.status] || STORE_TEXT.unavailable);
-      // Full dashboard: the coverage line lives in Settings › Status. The Quick Manager keeps it in its status line.
-      if ($('managerCoverage')) { $('managerCoverage').textContent = coverage; if (!s) status(coverage); }
-      else status(coverage);
-      return true;
-    } catch (error) {
-      if ($('scanStatus')) $('scanStatus').textContent = 'Offline';
-      status(error.message + ' The saved Tree was not modified.');
-      return false;
-    }
+  // ---- Move to… ---------------------------------------------------------------------------
+  let move = null; // {tabIds} or {folderId}, with here, hidden, open, target
+  function moveScreen({tabs: list, folder}) {
+    const s = session();
+    const homes = new Set(folder ? [folder.parentId] : list.map(t => t.folderId));
+    const here = homes.size === 1 ? [...homes][0] : null, open = new Set(s.folders.filter(f => f.parentId === null).map(f => f.id));
+    for (let id = here; id; id = s.folders.find(f => f.id === id)?.parentId) open.add(id);
+    move = {tabIds: list?.map(t => t.id), folderId: folder?.id, here, open, target: null, hidden: folder ? descendants(s, folder.id) : new Set()};
+    showMove('Move “', folder ? folder.name : list.length === 1 ? tabLabel(list[0]) : tabs(list.length), '” to', 'Move');
   }
-  async function createTree() {
-    const value = await promptName('Name for a new Tree');
-    if (value) await command({type: 'CREATE_FOLDER', name: value, parentId: null});
+  function showMove(before, name, after, action) {
+    const [first, , last] = $('moveTitle').children;
+    first.textContent = before; $('moveName').textContent = name; last.textContent = after;
+    $('moveApply').lastElementChild.textContent = action;
+    $('moveSearch').value = '';
+    globalThis.ArboraDashboardShow('move');
+    $('movePlaces').scrollTop = 0;
+    renderPlaces();
   }
-  async function createFolder() {
+  /** Asks where to put a folder that comes from Synced tabs or a session. Resolves to a Tree or folder, or null. */
+  function choosePlace(name, back) {
+    const s = session();
+    if (!s) return Promise.resolve(null);
+    return new Promise(pick => {
+      move = {pick, back, here: null, open: new Set(s.folders.filter(f => f.parentId === null).map(f => f.id)), target: null, hidden: new Set()};
+      showMove('Open “', name, '” in', 'Open');
+    });
+  }
+  function renderPlaces() {
+    const s = session(), box = $('movePlaces');
+    if (!move || !s) return;
+    const scroll = box.scrollTop, q = $('moveSearch').value.trim().toLowerCase();
+    box.replaceChildren();
+    const places = parentId => childFolders(s, parentId).filter(f => !move.hidden.has(f.id));
+    const add = (folder, depth, note = '') => {
+      const isHere = folder.id === move.here, picked = folder.id === move.target, inside = q ? [] : places(folder.id), open = move.open.has(folder.id);
+      const r = UI.row({title: folder.name, note, ...folderIcon(s, folder), depth, find: q, cls: 'holder' + (isHere ? ' here' : '') + (picked ? ' picked' : ''),
+        bold: folder.type === 'folder' ? null : isBold(s, folder), italic: folder.type !== 'folder' && isItalic(s, folder),
+        count: isHere ? 'Here' : null, label: folderLabel(s, folder, ' › ') + (isHere ? ' (here now)' : ''),
+        onTap: () => { move.target = folder.id; renderPlaces(); }});
+      const main = r.querySelector('.row-main');
+      main.disabled = isHere; main.setAttribute('aria-pressed', String(picked));
+      if (picked) main.append(UI.icon('check'));
+      if (inside.length) {
+        r.classList.remove('no-menu');
+        const toggle = UI.iconButton(open ? 'down2' : 'right', (open ? 'Collapse ' : 'Expand ') + folder.name, 'more');
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.addEventListener('click', () => { if (open) move.open.delete(folder.id); else move.open.add(folder.id); renderPlaces(); });
+        r.append(toggle);
+      }
+      box.append(r);
+      if (open) for (const child of inside) add(child, depth + 1);
+    };
+    if (q) {
+      const ordered = parentId => places(parentId).flatMap(f => [f, ...ordered(f.id)]);
+      const found = ordered(null).filter(f => f.name.toLowerCase().includes(q));
+      for (const folder of found) add(folder, 0, folder.parentId ? folderLabel(s, s.folders.find(f => f.id === folder.parentId), ' › ') : '');
+      if (!found.length) box.append(create('p', 'empty', 'No matches'));
+    } else for (const folder of places(null)) add(folder, 0);
+    $('moveApply').disabled = !move.target;
+    box.scrollTop = scroll;
+  }
+  function leaveMove(chosen = null) {
+    const {pick, back = 'tree'} = move || {};
+    move = null;
+    globalThis.ArboraDashboardShow(back);
+    pick?.(chosen);
+  }
+  $('moveSearch').addEventListener('input', renderPlaces);
+  $('moveCancel').addEventListener('click', () => leaveMove());
+  $('moveApply').addEventListener('click', async () => {
+    const {target, tabIds, folderId} = move || {};
+    if (!target) return;
+    if (move.pick) { leaveMove(target); return; }
+    const place = session().folders.find(f => f.id === target)?.name;
+    const result = await command(folderId ? {type: 'MOVE_FOLDER', folderId, parentId: target} : {type: 'MOVE_TABS', folderId: target, tabIds}, {quiet: true});
+    if (!result) return;
+    leaveMove();
+    status('Moved to ' + place + '.', 'auto');
+  });
+
+  // ---- the bar's buttons --------------------------------------------------------------------
+  $('managerNew').addEventListener('click', () => {
     const s = session();
     if (!s) return;
-    const choices = s.folders.map(folder => ({id: folder.id, label: folderLabel(s, folder)}));
-    const parentId = await ask({kind: 'parent', title: 'Choose where to create the folder', choices, acceptLabel: 'Next'});
-    if (!parentId) return;
-    const name = await promptName('Name for a new folder');
-    if (name) await command({type: 'CREATE_FOLDER', parentId, name});
-  }
-  createButton.addEventListener('click', () => {
-    const folderId = session()?.inboxId;
-    showMenu(createButton, [
-      ['New Tab', () => newTab({folderId}), !folderId],
-      ['New Folder', createFolder, !folderId],
-      ['New Tree', createTree, !folderId],
-    ]);
+    const chosen = state.selected.size === 1 ? [...state.selected][0] : null;
+    UI.sheet({title: 'New', items: [
+      {label: 'Tab', icon: 'page', run: () => void newTab({folderId: s.inboxId})},
+      // Just below the selected tab, otherwise the active one; in Dynamic when that tab isn't in the Tree.
+      {label: 'Folder', icon: 'folder', run: () => {
+        const list = session().activeTabs, beside = list.find(t => t.id === chosen) || list.find(t => t.id === state.data.activeTabId);
+        newFolder(beside ? beside.folderId : s.inboxId, beside?.id ?? null);
+      }},
+      {label: 'Tree', icon: 'tree', run: newTree}]});
   });
-  $('managerSelect').addEventListener('click', () => {
-    if (state.selectionMode) clearSelection(); else state.selectionMode = true;
-    renderTree();
+  $('managerTools').addEventListener('click', () => {
+    const all = open => { for (const f of session()?.folders || []) setExpanded('folder:' + f.id, open); renderTree(); };
+    UI.sheet({title: 'More', items: [{label: 'Refresh', icon: 'refresh', run: () => void refresh()},
+      {label: 'Expand all', icon: 'expand', run: () => all(true)}, {label: 'Collapse all', icon: 'collapse', run: () => all(false)}]});
   });
+  $('managerSelect').addEventListener('click', () => { state.edit = null; state.selectionMode = true; renderTree(); });
   $('managerCancelSelection').addEventListener('click', () => { clearSelection(); renderTree(); });
-  $('managerMoveSelected').addEventListener('click', async () => {
-    const folderId = $('managerTargetFolder').value, tabIds = [...state.selected];
-    if (folderId && tabIds.length) await command({type: 'MOVE_TABS', folderId, tabIds});
-  });
-  $('managerUnassignSelected').addEventListener('click', async () => {
-    const tabIds = [...state.selected], inboxId = session()?.inboxId;
-    if (tabIds.length && inboxId) await command({type: 'MOVE_TABS', folderId: inboxId, tabIds});
+  $('managerMoveSelected').addEventListener('click', () => {
+    const list = session().activeTabs.filter(t => state.selected.has(t.id));
+    if (list.length) moveScreen({tabs: list});
   });
   // AD3: close selected tabs using the shared confirmation preference.
   $('managerCloseSelected').addEventListener('click', async () => {
     const tabIds = [...state.selected];
-    const links = tabIds.map(id => state.data?.links?.[id] || 'unlinked');
-    globalThis.ArboraDebug?.log('close-selected-tapped', {count: tabIds.length, busy: state.busy, open: links.filter(l => l !== 'unlinked').length});
+    globalThis.ArboraDebug?.log('close-selected-tapped', {count: tabIds.length, busy: state.busy});
     if (!tabIds.length) return;
-    const ok = await confirmTabs('Close', tabIds.length, 'Close ' + tabIds.length + ' tabs? Open ones close in Vivaldi, and every entry moves to Closed Tabs with its folder path.');
+    const ok = await confirmTabs('Close', tabIds.length, 'They go to Closed Tabs.');
     globalThis.ArboraDebug?.log('close-selected-confirm', {count: tabIds.length, ok});
     if (!ok) return;
     const result = await command({type: 'CLOSE_TABS', tabIds, confirmed: true}, {quiet: true});
-    globalThis.ArboraDebug?.log('close-selected-result', result?.result ? {closed: result.result.closed, failed: result.result.failed} : {noResult: true, status: $('managerStatus').textContent.slice(0, 200)});
-    if (result?.result) status('Closed ' + result.result.closed + ' tab(s)' + (result.result.failed ? '; ' + result.result.failed + ' could not be closed.' : '.'), result.result.failed ? 'stay' : 'auto');
+    const r = result?.result;
+    globalThis.ArboraDebug?.log('close-selected-result', r ? {closed: r.closed, failed: r.failed} : {noResult: true});
+    if (r) status('Closed ' + tabs(r.closed) + (r.failed ? '. ' + r.failed + ' could not be closed.' : '.'), r.failed ? 'stay' : 'auto');
   });
-  $('managerReload').addEventListener('click', refresh);
-  $('managerSearch').addEventListener('input', event => { state.filter = event.target.value.trim(); renderTree(); });
+  function search(value) {
+    state.filter = value.trim();
+    state.edit = null;
+    $('managerClearSearch').classList.toggle('hidden', !value);
+    renderTree();
+  }
+  $('managerSearch').addEventListener('input', event => search(event.target.value));
+  $('managerClearSearch').addEventListener('click', () => { $('managerSearch').value = ''; search(''); $('managerSearch').focus(); });
+  for (const [id, key] of [['treeNameBoldDefault', 'boldDefault'], ['treeNameItalicDefault', 'italicDefault']]) {
+    $(id).addEventListener('change', async event => {
+      await command({type: 'SET_TREE_NAME_FONT', [key]: event.target.checked}, {quiet: true});
+      renderTree(); // Reset the control to durable state if the write failed.
+    });
+  }
+  try {
+    const manifest = chrome.runtime.getManifest?.();
+    const version = manifest?.version_name || manifest?.version;
+    if (version) { $('managerVersion').textContent = version; document.title = 'Arbora ' + version; }
+  } catch { /* optional */ }
+
+  function live(on) {
+    $('scanStatus').textContent = on ? 'Live' : 'Offline';
+    $('scanStatus').classList.toggle('down', !on);
+  }
+  // Opening many tabs reports dozens of changes at once. One reading runs at a time; whatever is asked for
+  // meanwhile shares the next one, which starts after it and so sees every change.
+  let reading = null, queued = null;
+  function refresh({preserveSelection = false} = {}) {
+    if (!reading) { reading = read(preserveSelection).finally(() => { reading = null; }); return reading; }
+    if (!queued) {
+      queued = {keep: true};
+      queued.done = reading.then(() => { const {keep} = queued; queued = null; return refresh({preserveSelection: keep}); });
+    }
+    queued.keep &&= preserveSelection;
+    return queued.done;
+  }
+  async function read(preserveSelection) {
+    try {
+      const data = await request('STATE');
+      state.data = withInboxLabel(data);
+      void timing(data).catch(() => {});
+      live(true);
+      // A new observation can follow a browser restart: never act on a stale selection.
+      if (!preserveSelection) clearSelection();
+      else for (const id of [...state.selected]) if (!data.session?.activeTabs.some(t => t.id === id)) state.selected.delete(id);
+      renderTree();
+      options.onState?.(data);
+      $('managerCoverage').textContent = data.session ? '' : STORE_TEXT[data.store?.status] || STORE_TEXT.unavailable;
+      return true;
+    } catch (error) {
+      live(false);
+      status(error.message.replace(/^Manager: /, '') + ' Your saved Trees were not changed.');
+      return false;
+    }
+  }
   chrome.storage.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || !(changes[SESSION_KEY] || changes.arboraAndroidSettingsV1)) return;
     // null = a change this page cannot attribute to its own commit (settings, or another surface).
     const rev = changes.arboraAndroidSettingsV1 ? null : (changes[SESSION_KEY]?.newValue?.session?.revision ?? null);
     if (state.busy) { state.pendingChanges.push(rev); return; }
     if (rev !== null && rev === state.echoRevision) { state.echoRevision = null; return; } // late echo of our own commit
-    void refresh();
+    void refresh({preserveSelection: true});
   });
-  function setTapAction(value) {
-    tapSelects = value === 'select';
-    updateSelectionBar();
-  }
-  chrome.storage.local.get([faviconPref, customIconPref]).then(values => {
-    folderFavicons = values[faviconPref] === true;
-    customFolderIcons = values[customIconPref] === true;
-    if (state.data) renderTree();
+  // Preferences that change how the Tree looks or reacts.
+  const PREFERENCES = {[faviconPref]: v => { folderFavicons = v === true; }, [customIconPref]: v => { customFolderIcons = v === true; },
+    [CLOSED_SHOWN_KEY]: v => { closedShown = v; }, [TAP_ACTION_KEY]: v => { tapSelects = v === 'select'; state.pickedClosed = null; }};
+  chrome.storage.local.get(Object.keys(PREFERENCES)).then(values => {
+    for (const [key, set] of Object.entries(PREFERENCES)) set(values[key]);
+    renderTree();
   }).catch(() => {});
   chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area !== 'local' || !(changes[faviconPref] || changes[customIconPref])) return;
-    if (changes[faviconPref]) folderFavicons = changes[faviconPref].newValue === true;
-    if (changes[customIconPref]) customFolderIcons = changes[customIconPref].newValue === true;
-    if (state.data) renderTree();
-  });
-  function setClosedShown(value) {
-    closedShown=value;
-    if (state.data) renderTree();
-  }
-  chrome.storage.local.get(CLOSED_SHOWN_KEY).then(values=>setClosedShown(values[CLOSED_SHOWN_KEY])).catch(()=>{});
-  chrome.storage.onChanged?.addListener((changes,area)=>{
-    if (area==='local' && changes[CLOSED_SHOWN_KEY]) setClosedShown(changes[CLOSED_SHOWN_KEY].newValue);
-  });
-  chrome.storage.local.get(TAP_ACTION_KEY).then(values => setTapAction(values[TAP_ACTION_KEY])).catch(() => {});
-  chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area === 'local' && changes[TAP_ACTION_KEY]) setTapAction(changes[TAP_ACTION_KEY].newValue);
+    const changed = area === 'local' ? Object.keys(PREFERENCES).filter(key => changes[key]) : [];
+    for (const key of changed) PREFERENCES[key](changes[key].newValue);
+    if (changed.length) renderTree();
   });
   chrome.tabs?.onActivated?.addListener(() => { void refresh({preserveSelection: true}); });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refresh({preserveSelection: true});
   });
   void refresh();
-  return {refresh, request, status, confirm: confirmAction, get data() { return state.data; }};
+  return {refresh, request, status, openFrom, get opening() { return Boolean(openRun) || adding; }, get data() { return state.data; }};
 };
 })();
-

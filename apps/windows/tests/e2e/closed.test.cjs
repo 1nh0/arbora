@@ -183,7 +183,7 @@ browserTest('Closed actions in a disposable browser', async (t) => {
       const tab = await open('home');
       await move([tab.id], home);
       await closeMenu(home);
-      await panel.getByRole('status').filter({ hasText: 'Only empty Trees can be closed.' }).waitFor();
+      await panel.getByRole('status').filter({ hasText: 'Only Trees without tabs can be closed.' }).waitFor();
       await closeTab(tab.id);
       await closed(tab.id).waitFor();
       await closeMenu(home);

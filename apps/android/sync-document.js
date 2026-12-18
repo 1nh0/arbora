@@ -139,15 +139,19 @@
       }
       return out;
     };
+    // Written only when a Tree uses it: readers that don't know italic skip it.
+    const italic = folder => folder?.nameFontStyle !== undefined ? {nameFontStyle: folder.nameFontStyle} : {};
     const inbox = {id: String(session.inboxId), kind: 'tree', excluded: false, name: 'Default', expanded: true,
       isDefault: true, ...(session.folders.find(f => f.id === session.inboxId)?.nameFontWeight !== undefined &&
-        {nameFontWeight: session.folders.find(f => f.id === session.inboxId).nameFontWeight}), iconId: null, color: null, children: contents(session.inboxId, 0)};
+        {nameFontWeight: session.folders.find(f => f.id === session.inboxId).nameFontWeight}),
+      ...italic(session.folders.find(f => f.id === session.inboxId)), iconId: null, color: null, children: contents(session.inboxId, 0)};
     const trees = childFolders(null).filter(folder => folder.id !== session.inboxId).map(folder => ({
       id: String(folder.id), kind: 'tree', excluded: false, name: String(folder.name || 'Untitled').slice(0, 200), expanded: true,
-      isDefault: false, ...(folder.nameFontWeight !== undefined && {nameFontWeight: folder.nameFontWeight}), iconId: treeIcon(folder), color: color(folder.color), children: contents(folder.id, 0)}));
+      isDefault: false, ...(folder.nameFontWeight !== undefined && {nameFontWeight: folder.nameFontWeight}), ...italic(folder), iconId: treeIcon(folder), color: color(folder.color), children: contents(folder.id, 0)}));
     const windows = [{id: 'w1', order: 0, expanded: true, active: null, excluded: false, trees: [inbox, ...trees]}];
     return {...wrap(windows, device, options, icons),
-      ...(typeof session.treeNameBoldDefault === 'boolean' && {treeNameBoldDefault: session.treeNameBoldDefault})};
+      ...(typeof session.treeNameBoldDefault === 'boolean' && {treeNameBoldDefault: session.treeNameBoldDefault}),
+      ...(session.treeNameItalicDefault === true && {treeNameItalicDefault: true})};
   }
 
   function wrap(windows, device, {now = new Date(), newId = () => globalThis.crypto.randomUUID()} = {}, icons = {}) {
@@ -169,10 +173,11 @@
   }
 
   // What counts as a change: not the session ID or the timestamps, which differ on every build.
-  function digest({info, trees, icons = {}, treeNameBoldDefault}) {
+  function digest({info, trees, icons = {}, treeNameBoldDefault, treeNameItalicDefault}) {
     // Icons count too, so a changed Tree icon uploads (an empty icons map keeps older digests).
     const parts = [info.deviceName, info.appVersion, trees.windows];
     if (typeof treeNameBoldDefault === 'boolean') parts.push(treeNameBoldDefault);
+    if (treeNameItalicDefault === true) parts.push('italic');
     if (Object.keys(icons).length) parts.push(Object.entries(icons).sort(([a], [b]) => a.localeCompare(b)));
     return files.sha256Hex(JSON.stringify(parts));
   }
@@ -203,6 +208,7 @@
         if (!['default', 'bold', 'normal'].includes(node.nameFontWeight)) fail();
         copy.nameFontWeight = node.nameFontWeight;
       }
+      if (['default', 'italic', 'normal'].includes(node.nameFontStyle)) copy.nameFontStyle = node.nameFontStyle;
       copy.isDefault = boolean(node.isDefault);
       if (typeof node.iconId === 'string' && node.iconId) copy.iconId = node.iconId;
       const treeColor = hexColor(node.color);
@@ -263,6 +269,7 @@
       info: {deviceId: deviceId.toLowerCase(), deviceName, platform: info.platform, modified: date(info.modified),
         installKey, tabs: windows.reduce((sum, window) => sum + countTabs(window.trees), 0)},
       ...(Object.hasOwn(document, 'treeNameBoldDefault') && {treeNameBoldDefault: boolean(document.treeNameBoldDefault)}),
+      ...(document.treeNameItalicDefault === true && {treeNameItalicDefault: true}),
       windows, icons,
     };
   }

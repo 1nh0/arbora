@@ -799,6 +799,17 @@ test('YO8: synced opens put a placeholder page where a tab cannot be opened here
   await engine.run({ type: 'open-synced-tabs', targetNativeWindowId: 1, tabs: [{ url: '', title: 'Empty' }, {}], active: false });
   assert.deepEqual(calls.map(({ url }) => readPlaceholderUrl(url, base)), [{ title: 'Empty', address: '' }, { title: '', address: '' }]);
 
+  // Close the tabs opened above, so the folder below opens every page again (5 would move loose ones into it).
+  browser.tabs.remove = async (ids) => {
+    for (const id of [ids].flat()) {
+      const tab = nativeTabs.get(id);
+      nativeTabs.delete(id);
+      browser.tabs.onRemoved.emit(id, { windowId: tab?.windowId, isWindowClosing: false });
+    }
+  };
+  const loose = (await engine.snapshot()).windows[0].trees[0].children.filter(({ kind }) => kind === 'tab');
+  await engine.run({ type: 'close-tabs', ids: loose.map(({ id }) => id), confirmedCount: loose.length });
+  await new Promise((resolve) => setTimeout(resolve, 20));
   // A folder (same window, hibernated except the first) and a Tree; the model keeps every tab, no message.
   calls.length = 0;
   const folder = { ...model.createFolder('Synthetic synced folder'), children: source };
@@ -822,6 +833,46 @@ test('YO8: synced opens put a placeholder page where a tab cannot be opened here
   assert.deepEqual(opened.trees[1].children.map(({ title }) => title).slice(0, unsafeUrls.length),
     source.slice(0, unsafeUrls.length).map(({ title }) => title));
   assert.equal(opened.trees[1].children.length, source.length);
+});
+
+test('5: a synced tab opens in Dynamic; a folder goes where asked; a page loose in Dynamic moves in, one in a Tree stays', async () => {
+  const { browser, engine, model, nativeTabs } = await setup();
+  const calls = [];
+  let nextId = 100;
+  browser.tabs.create = async ({ windowId, url, active, index }) => {
+    calls.push(url);
+    const tab = nativeTab({ id: nextId++, windowId, url, active, index });
+    nativeTabs.set(tab.id, tab);
+    return tab;
+  };
+  const page = (n) => ({ url: `data:,synthetic-${n}`, title: `Synthetic page ${n}` });
+  await engine.run({ type: 'open-synced-tabs', targetNativeWindowId: 1, tabs: [page(1), page(2)] });
+  let [window] = (await engine.snapshot()).windows;
+  const dynamic = () => window.trees.find(({ isDefault }) => isDefault);
+  assert.deepEqual(dynamic().children.filter(({ kind }) => kind === 'tab').slice(-2).map(({ title }) => title), ['Synthetic page 1', 'Synthetic page 2']);
+  const loose = dynamic().children.find(({ title }) => title === 'Synthetic page 1');
+
+  // A Tree to put the folder in; page 2 moves into it, so it is no longer loose.
+  const own = { ...model.createTree('Synthetic own Tree'), children: [] };
+  await engine.run({ type: 'open-synced-items', targetNativeWindowId: 1, items: [own] });
+  [window] = (await engine.snapshot()).windows;
+  const ownTree = window.trees.find(({ name }) => name === 'Synthetic own Tree');
+  const second = dynamic().children.find(({ title }) => title === 'Synthetic page 2');
+  await engine.run({ type: 'move-items', ids: [second.id], target: ownTree.id, position: 'inside' });
+
+  calls.length = 0;
+  const folder = { ...model.createFolder('Synthetic folder'), children: [1, 2, 3].map((n) => model.createTab(page(n))) };
+  await engine.run({ type: 'open-synced-items', targetNativeWindowId: 1, items: [folder], placeId: ownTree.id });
+  [window] = (await engine.snapshot()).windows;
+  assert.deepEqual(calls, ['data:,synthetic-2', 'data:,synthetic-3'], 'page 1 was loose and moved; page 2 is in a Tree, so a copy opens');
+  const tree = window.trees.find(({ id }) => id === ownTree.id);
+  const added = tree.children.find(({ name }) => name === 'Synthetic folder');
+  assert.deepEqual(added.children.map(({ title }) => title), ['Synthetic page 1', 'Synthetic page 2', 'Synthetic page 3']);
+  assert.equal(added.children[0].id, loose.id, 'the loose tab itself moved, it did not open again');
+  assert.ok(!dynamic().children.some(({ id }) => id === loose.id));
+  assert.ok(tree.children.some(({ id }) => id === second.id), 'the tab in my Tree stays');
+  await assert.rejects(engine.run({ type: 'open-synced-items', targetNativeWindowId: 1, items: [folder], placeId: loose.id }),
+    /Choose a Tree or folder/);
 });
 
 // Session change 5 section B: a synced folder's web pages open as pending tabs (placeholder pages that keep

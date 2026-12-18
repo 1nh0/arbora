@@ -23,7 +23,7 @@ function openNode(node, iconIds, now) {
   }
   const copy = { id: node.id, kind: node.kind, name: node.name, expanded: node.expanded };
   if (node.kind === 'tree') {
-    Object.assign(copy, { ...(node.nameFontWeight !== undefined && {nameFontWeight: node.nameFontWeight}), isDefault: node.isDefault, iconId: iconIds.get(node.iconId) ?? null, color: node.color });
+    Object.assign(copy, { ...(node.nameFontWeight !== undefined && {nameFontWeight: node.nameFontWeight}), ...(node.nameFontStyle !== undefined && {nameFontStyle: node.nameFontStyle}), isDefault: node.isDefault, iconId: iconIds.get(node.iconId) ?? null, color: node.color });
   }
   if (node.kind === 'folder' && node.iconMode) {
     Object.assign(copy, { iconMode: node.iconMode, iconId: iconIds.get(node.iconId) ?? null });
@@ -42,7 +42,7 @@ function closedNode(node, iconIds, useHistory) {
   } else {
     Object.assign(copy, { name: node.name, expanded: node.expanded });
     if (node.kind === 'tree') {
-      Object.assign(copy, { ...(node.nameFontWeight !== undefined && {nameFontWeight: node.nameFontWeight}), isDefault: node.isDefault, iconId: iconIds.get(node.iconId) ?? null, color: node.color });
+      Object.assign(copy, { ...(node.nameFontWeight !== undefined && {nameFontWeight: node.nameFontWeight}), ...(node.nameFontStyle !== undefined && {nameFontStyle: node.nameFontStyle}), isDefault: node.isDefault, iconId: iconIds.get(node.iconId) ?? null, color: node.color });
     }
     if (node.kind === 'folder' && node.iconMode) {
       Object.assign(copy, { iconMode: node.iconMode, iconId: iconIds.get(node.iconId) ?? null });
@@ -58,6 +58,7 @@ function closedNode(node, iconIds, useHistory) {
 export function liveStateFromDocument(document, iconIds = new Map(), now = Date.now()) {
   const state = createLiveState();
   if (typeof document.treeNameBoldDefault === 'boolean') state.treeNameBoldDefault = document.treeNameBoldDefault;
+  if (typeof document.treeNameItalicDefault === 'boolean') state.treeNameItalicDefault = document.treeNameItalicDefault;
   state.windows = document.trees.windows.map((window) => ({
     id: window.id, ...(window.browserOrder && { browserOrder: [...window.browserOrder] }), ...(window.name != null && { name: window.name }), expanded: window.expanded, active: window.active,
     trees: window.trees.map((tree) => openNode(tree, iconIds, now)),

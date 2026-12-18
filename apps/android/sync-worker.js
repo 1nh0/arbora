@@ -6,7 +6,8 @@
 (() => {
   const CHANNEL = 'ArboraSyncV1';
   const UPLOAD_ALARM = 'arbora-sync-upload';
-  const DASHBOARD = 'dashboard.html';
+  const PAGES = ['dashboard.html', 'dashboard.html?popup'];
+  const ACCESS = 'access.html'; // opened with ?do=…&back=…
   const ignore = () => {};
   const Engine = globalThis.ArboraSyncEngine;
   const Location = globalThis.ArboraSyncLocation;
@@ -140,12 +141,12 @@
   try { void getEngine().prepare().catch(ignore); } catch (_) { /* the tab reader loads with the Manager */ }
 
   const actions = {
-    RESTORE: async ({type, mode, filename, windowId, treeId, token, iconPngs}) => {
+    RESTORE: async ({type, mode, filename, windowId, treeId, nodeId, folderId, token, iconPngs}) => {
       if (type === 'retry' || type === 'pending') return globalThis.ArboraAndroidRestore({type});
       const view = await getEngine().view({devices:true});
       const device = view.devices?.find(d => d.filename === filename && d.sourceId && d.windows);
       if (!device) throw Error('The synced device is unavailable. Refresh and try again.');
-      return globalThis.ArboraAndroidRestore({type, mode, windowId, treeId, device, token,
+      return globalThis.ArboraAndroidRestore({type, mode, windowId, treeId, nodeId, folderId, device, token,
         iconPngs: iconPngs && typeof iconPngs === 'object' && !Array.isArray(iconPngs) ? iconPngs : {}});
     },
     STATUS: () => getEngine().view({devices: false}),
@@ -175,10 +176,10 @@
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message?.channel !== CHANNEL || !Object.hasOwn(actions, message.action)) return false;
-    // Only the full dashboard (an extension page of this extension) may use Sync.
-    if (sender?.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL(DASHBOARD) || sender.tab?.incognito) {
+    // Only Arbora's own page, as the tab view or as the pop-up, and its small access page may use Sync.
+    if (sender?.id !== chrome.runtime.id || ![...PAGES, ACCESS].some(page => (page === ACCESS ? String(sender.url).split('?')[0] : sender.url) === chrome.runtime.getURL(page)) || sender.tab?.incognito) {
       globalThis.ArboraDebug?.log('sync-rejected-sender', {action: message.action});
-      respond({ok: false, error: 'Sync: Open the full dashboard for this.'});
+      respond({ok: false, error: 'Sync: Open Arbora for this.'});
       return false;
     }
     const started = Date.now();

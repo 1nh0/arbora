@@ -64,3 +64,42 @@ test('#311: font submenu is mutually exclusive and routes all three choices', as
   }
   assert.equal(folderMenu({}).some(e=>e?.label==='Tree name font'),false);
 });
+
+test('italic Tree names on Windows: default, overrides, menu, files, sync digest and the Android file', async () => {
+  const {createLiveState,createWindow,createTree,createFolder,copyLiveState}=await import(shared+'live-model.js');
+  const {applyTreeAction}=await import(shared+'tree-actions.js');
+  const {presentLiveState}=await import('../../src/panel/live-layout.js');
+  const {buildSessionDocument,readSessionDocument}=await import(shared+'session-document.js');
+  const {replacementState}=await import(shared+'session-scope.js');
+  const {syncDigest}=await import('../../src/sync/sync-files.js');
+  const {treeMenu}=await import('../../src/panel/context-menus.js');
+  let state=createLiveState(); const w=createWindow();
+  w.trees.push(createTree('Italic'),createTree('Upright')); state.windows.push(w);
+  w.trees[1].children.push(createFolder('Folder'));
+  const apply=(type,fields={})=>applyTreeAction(state,{type,...fields},w.id);
+  apply('set-tree-name-font',{id:w.trees[1].id,style:'italic'});
+  apply('set-tree-name-font',{id:w.trees[2].id,style:'normal'});
+  apply('set-tree-name-default',{italic:true});
+  state=copyLiveState(state);
+  const shown=()=>presentLiveState(state,new Map(),{filtered:true}).windows[0].trees;
+  assert.deepEqual(shown().map(t=>t.nameSlant),['italic','italic','normal']);
+  assert.deepEqual(shown().map(t=>t.nameFontWeight),['normal','normal','normal'],'bold is a separate choice');
+  assert.equal(shown()[1].children[0].nameSlant,undefined,'folders are not styled');
+  state.treeNameItalicDefault=false;
+  assert.deepEqual(shown().map(t=>t.nameSlant),['normal','italic','normal']);
+  assert.throws(()=>apply('set-tree-name-font',{id:w.trees[1].id,style:'oblique'}));
+  assert.throws(()=>apply('set-tree-name-default',{italic:'yes'}));
+  assert.throws(()=>apply('set-tree-name-default',{}));
+  const calls=[];
+  const style=treeMenu({setNameStyle:s=>calls.push(s)},{nameFontStyle:'italic'}).find(e=>e?.label==='Tree name style');
+  assert.deepEqual(style.submenu.map(e=>[e.label,e.checked]),[['Use default',false],['Italic',true],['Normal',false]]);
+  style.submenu.forEach(e=>e.run()); assert.deepEqual(calls,['default','italic','normal']);
+  state.treeNameItalicDefault=true;
+  const doc=await buildSessionDocument(state,{fileType:'named',scope:'full',name:'Synthetic'},device,async()=>new Map());
+  const read=readSessionDocument(JSON.parse(JSON.stringify(doc)));
+  assert.equal(read.treeNameItalicDefault,true); assert.equal(read.trees.windows[0].trees[1].nameFontStyle,'italic');
+  const restored=copyLiveState(replacementState(read,new Map()));
+  assert.equal(restored.treeNameItalicDefault,true); assert.equal(restored.windows[0].trees[2].nameFontStyle,'normal');
+  assert.notEqual(await syncDigest(doc),await syncDigest({...doc,treeNameItalicDefault:false}));
+  assert.throws(()=>readSessionDocument({...doc,treeNameItalicDefault:'yes'}));
+});

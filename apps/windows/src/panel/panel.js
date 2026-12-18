@@ -101,7 +101,7 @@ const controller = connectTrees(
     ? sessionPanel.saveSyncedSession(args[1].document, args[1].scope, args[2])
     : sessionPanel.saveSession(...args), ownWindow,
 );
-const { refresh, requestSession, setInactiveDays, onEditLock, onEditClaimLost, claimEdit } = controller;
+const { refresh, requestSession, setInactiveDays, onEditLock, onEditClaimLost, claimEdit, choosePlace } = controller;
 if (!incognito) connectSyncStatus(document.querySelector('header'), controller, showMessage);
 const refreshSessions = async () => (await sessionFolder)?.();
 let sessionEditor;
@@ -112,7 +112,7 @@ const sessionPanel = incognito ? undefined : connectSessionPanel({
 if (sessionPanel) {
   // Session Management Layout ED1-ED13: the Edit view, and the one-edit-at-a-time lock (ED11) it shares.
   sessionEditor = connectSessionEditor({
-    request: requestSession, claimEdit, showMessage,
+    request: requestSession, claimEdit, showMessage, choosePlace,
     openSession: (session) => sessionPanel.openSession(session),
     onClose: () => void refreshSessions(),
   });

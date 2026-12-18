@@ -22,12 +22,14 @@ function loadWorker() {
   return {listeners};
 }
 
-test('worker: only the dashboard may talk to sync, and unknown messages are ignored', async () => {
+test('worker: only Arbora’s page, as tab view or pop-up, may talk to sync, and unknown messages are ignored', async () => {
   const {listeners} = loadWorker();
   assert.equal(globalThis.ArboraSyncWorker.CHANNEL, 'ArboraSyncV1');
   assert.equal(listeners.message({channel: 'other', action: 'STATUS'}, {}, () => {}), false);
   let reply;
-  assert.equal(listeners.message({channel: 'ArboraSyncV1', action: 'STATUS'}, {id: 'x', url: 'chrome-extension://x/quick-popup.html'}, r => { reply = r; }), false);
+  assert.equal(listeners.message({channel: 'ArboraSyncV1', action: 'STATUS'}, {id: 'x', url: 'chrome-extension://x/other.html'}, r => { reply = r; }), false);
   assert.equal(reply.ok, false);
+  for (const page of ['dashboard.html', 'dashboard.html?popup'])
+    assert.equal(listeners.message({channel: 'ArboraSyncV1', action: 'STATUS'}, {id: 'x', url: 'chrome-extension://x/' + page}, () => {}), true, page);
   assert.equal(listeners.message({channel: 'ArboraSyncV1', action: 'constructor'}, {id: 'x'}, () => {}), false);
 });

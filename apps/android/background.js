@@ -4,7 +4,7 @@
 importScripts('debug-log.js', 'tab-journal.js');
 try {
   importScripts('arbora-session-core.global.js','same-page.js','manager-session-model.js','manager-session-runtime.js',
-  'sync-restore.js','manager-session-store.js','manager-session-service.js','manager-background.js',
+  'sync-restore.js','open-parts.js','manager-session-store.js','manager-session-service.js','manager-background.js',
   'sync-crypto.js','sync-files.js','tab-favicons.js','sync-document.js','sync-location.js','sync-store.js','sync-engine.js','sync-worker.js');
 } catch (error) {
   // A script that fails to load leaves Sync and the Manager without listeners; record why.

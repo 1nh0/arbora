@@ -90,6 +90,7 @@ export function createRow(item, { depth = 0, closed = false } = {}) {
   }
   label.title = title;
   if (kind === 'tree' && ['bold', 'normal'].includes(item.nameFontWeight)) label.style.fontWeight = item.nameFontWeight;
+  if (kind === 'tree' && ['italic', 'normal'].includes(item.nameSlant)) label.style.fontStyle = item.nameSlant;
   if (item.onContextMenu) label.tabIndex = 0;
   if (item.onActivate) {
     row.addEventListener('click', item.onActivate);

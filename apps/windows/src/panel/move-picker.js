@@ -12,11 +12,13 @@ function button(label, run) {
   return button;
 }
 
-export function openMovePicker({ ids, getSnapshot, getIcons, createFolder, rename, move, onClose }) {
+// `place`: choose where a folder from Synced tabs or a session goes (5), {title, action}: any Tree or folder
+// in this window, no New folder button.
+export function openMovePicker({ ids, getSnapshot, getIcons, createFolder, rename, move, onClose, place }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'confirmation move-picker';
   const heading = document.createElement('h2');
-  heading.textContent = ids.length > 1 ? `Move ${ids.length} tabs to…` : 'Move to…';
+  heading.textContent = place ? place.title : ids.length > 1 ? `Move ${ids.length} tabs to…` : 'Move to…';
   dialog.setAttribute('aria-label', heading.textContent);
   const search = document.createElement('input');
   search.type = 'search';
@@ -29,7 +31,8 @@ export function openMovePicker({ ids, getSnapshot, getIcons, createFolder, renam
   const actions = document.createElement('div');
   actions.className = 'confirmation-actions';
   const cancel = button('Cancel', () => dialog.close());
-  const confirm = button('Move', submit);
+  const confirm = button(place ? place.action : 'Move', submit);
+  create.hidden = Boolean(place);
   confirm.className = 'action';
   actions.append(cancel, confirm);
   dialog.append(heading, search, list, create, actions);
@@ -47,7 +50,11 @@ export function openMovePicker({ ids, getSnapshot, getIcons, createFolder, renam
   }
 
   function allowed(id, extraDepth = 0) {
-    const { state } = getSnapshot();
+    const { state, currentWindow } = getSnapshot();
+    if (place) {
+      const item = findItem(state, id);
+      return Boolean(item && item.node !== item.window && item.node.kind !== 'tab' && (currentWindow == null || item.window.id === currentWindow));
+    }
     return planMove(moveSources(state, ids), findItem(state, id), 'inside', extraDepth).allowed;
   }
 
@@ -89,7 +96,7 @@ export function openMovePicker({ ids, getSnapshot, getIcons, createFolder, renam
       action: (_type, id, value) => expanded.set(id, value.expanded),
       handlers(node) {
         const { id } = node;
-        const disabled = !planMove(source, findItem(state, id), 'inside').allowed;
+        const disabled = !allowed(id);
         return {
           destination: true, count: null, selected: id === chosen, hibernated: disabled,
           onActivate(event) {
