@@ -30,11 +30,13 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 </p>
 
 <p>
-  <img src="docs/images/android-trees.png" width="250" align="top" alt="The Arbora pop-up on Android, with tabs in the Dynamic, Trip and Work Trees and the button bar at the bottom">
+  <img src="docs/images/android-dashboard.png" width="190" align="top" alt="The Arbora Dashboard on Android in dark theme, with the Dynamic and Work Trees, Duplicate Tabs, Closed Tabs and the button bar">
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="docs/images/android-menu.png" width="250" align="top" alt="The menu of a tab in the Arbora pop-up on Android: New tab, New folder, Move to, Copy URL, Move up, Move down and Close">
+  <img src="docs/images/android-Rename.png" width="190" align="top" alt="Renaming the Guides folder in place in the Arbora pop-up on Android">
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="docs/images/android-appearance.png" width="250" align="top" alt="Settings, Appearance on Android: theme, what the Arbora icon opens, pop-up size, text size and row spacing">
+  <img src="docs/images/android-Pop-up-size.png" width="190" align="top" alt="Choosing the pop-up size on Android: Standard, Full, Narrow or Short">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/images/android-appearance.png" width="190" align="top" alt="Settings, Appearance on Android: theme, what the Arbora icon opens, pop-up size, text size and row spacing">
 </p>
 
 ## Features
