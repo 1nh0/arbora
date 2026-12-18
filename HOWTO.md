@@ -80,16 +80,15 @@ Vivaldi's help page [Extensions on Android](https://help.vivaldi.com/android/and
 
 ### 2. Open Arbora
 
-Tap Arbora's icon. Arbora opens as a **pop-up** over the page you're on and shows your tabs under **Dynamic**. Tap **Full** in the button bar to open the same view as a **Dashboard** tab; there, **Pop-up** takes you back.
+Open Arbora from Vivaldi's extensions. The **Full Dashboard** opens in a tab and shows your tabs under **Dynamic**.
 
-Everything is in both: the pop-up and the Dashboard have the same features, only the layout differs. To make the icon open the Dashboard instead, go to **Settings › Appearance › The Arbora icon opens**. The pop-up's size is set there too.
+If you'd rather get a quick popup, go to **Settings › Appearance › Toolbar opening mode** and choose **Quick Tab Manager (popup)**. Files, settings and diagnostics stay in the Full Dashboard.
 
 ### 3. Organise your tabs
 
-1. Tap **New › Tree** in the button bar and name your Tree. To add a folder, tap **New › Folder**, or open the Tree's **⋯** menu and choose **New subfolder**.
-2. To move one tab, open its **⋯** menu and choose **Move to…**. To move several, tap **Select** (or long-press a tab), select them, then tap **Move to…**.
-3. Tap a tab to open it. To make a tap select a tab instead, change **Settings › Behavior › Single tap**.
-4. To change how Arbora looks (light or dark, text size, row spacing, the line between Trees), go to **Settings › Appearance**.
+1. Tap **＋** (New Tree) at the top of the dashboard and name your Tree. To add a folder, open the Tree's **⋯** menu and choose **New Subfolder**.
+2. To move one tab, open its **⋯** menu and choose **Move to Folder**. To move several, tap **Select tabs** (or long-press a tab), select them, then tap **Move selected**.
+3. Tap a tab to open it. To make a tap select a tab instead, change **Settings › Behavior › Single-tap action**.
 
 A blue dot marks the tab you're looking at.
 
@@ -99,7 +98,7 @@ After a restart, saved tabs that Vivaldi hasn't opened show as "not open". Go to
 
 ### 5. Export your session
 
-Android has no session folder: it would lose access the same way the sync folder does. Go to **Settings › Sessions and Backups** and tap **Export** from time to time. The file holds full addresses, titles and closed-tab history, so keep it private.
+Android doesn't back up to an external folder by itself yet. Go to **Settings › Storage & backup** and export your session from time to time. The file holds full addresses, titles and closed-tab history, so keep it private.
 
 ## Sync between Windows and Android (optional)
 
@@ -108,13 +107,7 @@ Sync shows each device's tabs on your other devices, read-only. Arbora doesn't s
 1. Set up your file-sync tool so the same folder is copied to each device. Don't use your Windows session folder for this; sync needs its own folder.
 2. **On the first device:** open **Settings → Sync** (Windows) or **Settings › Sync** (Android), choose the sync folder, and set a passphrase of 16 to 60 characters. On Windows, Arbora uses one passphrase for session files and sync, so if you already set one for your session folder, that's the one to use.
 3. **On each other device:** choose that device's copy of the folder. Once the key file has been copied there, Arbora asks for the same passphrase.
-4. Other devices' tabs appear under **Synced Tabs** on Windows, or under **Synced** on Android. Opening keeps the structure:
-   - a **tab** opens at the end of **Dynamic**;
-   - a **folder** asks which of your Trees or folders to put it in;
-   - a **Tree** is added to your Trees as a new Tree;
-   - a page already open loose in Dynamic moves into the new Tree or folder instead of opening twice.
-
-   On Android, each item's **⋯** menu has **Add to a Tree…** (folders), **Add to my Trees**, and **Replace all my tabs**, which closes your tabs and opens a whole device, window or Tree instead. On Windows, double-click an item or choose **Open** from its right-click menu; **Restore…** offers to replace your tabs instead.
+4. Other devices' tabs appear under **Synced Tabs** on Windows, or on the **☁** page on Android. Tap or click a tab to open it here, or use **Restore** to add a whole device, window, Tree or folder to your own Trees.
 
 <img src="docs/images/windows-synced-tabs.png" width="320" alt="The Synced Tabs section on Windows, showing the Trees and folders of a device named VM 2">
 
@@ -127,5 +120,5 @@ Change or reset the passphrase on Windows; Android follows the change.
 ## If something goes wrong
 
 - **The extension didn't update:** updates come from the `update-feed` release on this repository. You can check for a new release yourself with **Check now** (Windows: **Settings → Appearance → Release notifications**; Android: **Settings › Status**).
-- **Android says "Arbora lost access to the sync folder":** this is normal on Android. Vivaldi keeps access to the folder only while an Arbora tab is open (the pop-up doesn't count), and forgets it when every Arbora tab is closed, when Vivaldi restarts, or when Android puts Vivaldi to sleep. Tap **Fix**: a small **Arbora sync** tab opens at the start of your tab bar. Tap **Allow access** there, and keep that tab open so sync keeps working. If it still can't reach the folder, go to **Settings › Sync**, tap **Choose sync folder again** and pick the same folder. Only folder sync is affected; your Trees and saved sessions are kept inside Arbora.
+- **Android says the sync folder can't be reached:** go to **Settings › Sync** and tap **Choose sync folder again**, then pick the same folder.
 - **Tabs appear twice or show as "not open" on Android:** turn on the tab journal in **Settings › Diagnostics**, repeat what you did, then export the journal. It records Arbora's decisions without full addresses unless you choose otherwise.

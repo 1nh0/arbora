@@ -29,16 +29,6 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
   <img src="docs/images/windows-synced-tabs.png" width="250" align="top" alt="The Synced Tabs section on Windows, showing the Trees and folders of a device named VM 2">
 </p>
 
-<p>
-  <img src="docs/images/android-dashboard.png" width="190" align="top" alt="The Arbora Dashboard on Android in dark theme, with the Dynamic and Work Trees, Duplicate Tabs, Closed Tabs and the button bar">
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="docs/images/android-Rename.png" width="190" align="top" alt="Renaming the Guides folder in place in the Arbora pop-up on Android">
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="docs/images/android-Pop-up-size.png" width="190" align="top" alt="Choosing the pop-up size on Android: Standard, Full, Narrow or Short">
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="docs/images/android-appearance.png" width="190" align="top" alt="Settings, Appearance on Android: theme, what the Arbora icon opens, pop-up size, text size and row spacing">
-</p>
-
 ## Features
 
 ### Windows (side panel)
@@ -48,33 +38,25 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 - **Views:** Unread, Duplicate, Inactive and Hibernated tabs are listed in their own sections without leaving their folders. Turn each view on or off with **Views ›**.
 - **Closed tabs:** closed tabs, folders and windows are kept with their original place, so you can restore them where they were.
 - **Search:** filter the Trees or show a flat list, by title, address, folder name or custom name.
-- **Look:** Tree icons (built-in, emoji or your own PNG, SVG or ICO), Tree colours, bold or italic Tree names (for all Trees, or each Tree on its own with **Tree name style**), folder icons from tab favicons, dividers, light and dark themes, and adjustable text size.
+- **Look:** Tree icons (built-in, emoji or your own PNG, SVG or ICO), Tree colours, folder icons from tab favicons, dividers, light and dark themes, and adjustable text size.
 - **Session management:** Arbora saves every change as it happens. Choose a session folder to keep an always-current session file, automatic safety copies (one at each browser start and one each day, the last 5 kept) and Named Sessions that you save yourself. Session files are encrypted with your passphrase.
-- **Closing a Tree:** only a Tree with no tabs can be closed. Empty folders inside it don't count.
 - **Private windows:** work in Arbora like normal windows, but are never saved or synced.
 - **Settings backup:** download your settings to a file and restore them later.
 
-### Android (pop-up and Dashboard)
+### Android (Full Dashboard and Quick Manager)
 
-- **Built for touch:** the Arbora icon opens a **pop-up** over the page you're on, or, if you choose, the full **Dashboard** in a tab. Both show the same Trees and have the same features; only the layout differs. A button bar at the bottom holds **New**, **Select**, **Full** (**Pop-up** in the Dashboard), **Synced**, **Settings** and **More**.
-- **Trees and folders:** create Trees, folders and tabs from **New**. Each row's **⋯** menu moves, renames, closes or deletes it. Long-press a tab to select several, then **Move to…** or **Close** them together.
+- **Trees and folders** in a touch-friendly **Full Dashboard**, or a lighter **Quick Manager** popup. Both show the same Trees.
 - A **Dynamic** Tree for tabs that don't have a place yet. A new tab goes under the tab that opened it when Vivaldi reports it.
-- **Duplicate Tabs** and **Closed Tabs** sections. Closed tabs remember their folder, and a whole closed folder or Tree can be reopened or deleted.
+- **Duplicate Tabs** and **Hibernated Tabs** sections, **Close** for several selected tabs at once, and **Closed Tabs** that remember each tab's folder.
 - **Open all** reopens saved tabs that aren't open, one at a time, with a progress bar and **Stop**.
-- **Search** across tabs and Tree names, and a choice of what a single tap does (open or select).
-- **Look:** light, dark or system theme, text size, row spacing, bold or italic Tree names, a line between Trees (style, colour, thickness, length), folder icons, and pop-up size.
-- **Sessions:** save sessions inside Arbora, and **Export** or **Import** a session file to keep a copy outside it.
+- **Search** across tabs and Tree names, a choice of what a single tap does (open or select), and adjustable text size.
+- **Portable sessions:** export a session file from the dashboard and open it again later.
 - **Diagnostics:** an optional tab journal and debug log to help investigate problems. Private browsing is never recorded.
 
 ### Sync between devices
 
 - Each device writes its tabs as an **encrypted file** into a **sync folder you choose**. A file-sync tool such as Syncthing copies that folder between your devices. Arbora itself sends nothing over the network for sync.
-- Other devices' tabs appear in **Synced Tabs**, read-only. Opening from Synced Tabs (or from a saved session) keeps the structure:
-  - a **tab** opens at the end of **Dynamic**;
-  - a **folder** asks which of your Trees or folders to add it to;
-  - a **Tree** is added to your Trees as a new Tree.
-  - A page that is already open loose in Dynamic moves into the new Tree or folder instead of opening twice.
-- For a whole device, window or Tree you can instead replace all your tabs with it.
+- Other devices' tabs appear in **Synced Tabs**, read-only. Open them, or restore a whole device, window, Tree or folder into your own Trees.
 - One passphrase (16 to 60 characters) protects every device's file. When you change it on Windows, your other devices follow.
 - On Android, choose what the phone shares: Vivaldi's tab stacks (the default) or your Arbora Trees.
 
@@ -118,7 +100,7 @@ Windows and Android are released separately, so the Latest release may hold only
 4. Turn on **Developer mode** (top right).
 5. Open Vivaldi and your file manager side by side in split screen.
 6. In the file manager, find the CRX file, press and hold it for a second or two, then drag it onto Vivaldi's extensions page. Not every file manager supports dragging a file into another app; if yours doesn't, try a different one.
-7. Open Arbora from Vivaldi's extensions. Arbora opens as a pop-up; **Full** opens it as a Dashboard tab.
+7. Open Arbora from Vivaldi's extensions. The Full Dashboard opens in a tab.
 
 More on installing extensions in Vivaldi for Android: [Extensions on Android](https://help.vivaldi.com/android/android-tools/extensions-on-android/) (Vivaldi Help).
 
@@ -147,25 +129,20 @@ Arbora works with its default settings. The settings most people look at first:
 | Where (Android) | What it does |
 | --- | --- |
 | Settings › Status | Saved tabs that aren't open, **Open all**, release check |
-| Settings › Appearance | Theme (light, dark or system), pop-up or Dashboard when you tap the icon, pop-up size, text size, row spacing, Tree name style, line between Trees, folder icons, how long messages stay |
-| Settings › Behavior | Single-tap action, how new tabs open, confirmations, how many closed tabs to show |
+| Settings › Appearance | Full Dashboard or Quick Manager when you open Arbora, text size, folder icons |
+| Settings › Behavior | Single-tap action, how new tabs open |
 | Settings › Sync | Sync folder, passphrase, phone name, what this phone syncs |
-| Settings › Sessions and Backups | Save a session, saved sessions, **Export** or **Import** a session file |
-| Settings › Diagnostics | Tab journal, debug log, repair |
+| Settings › Storage & backup | Export or open a session file |
+| Settings › Diagnostics | Tab journal and debug log |
 
 ## Beta status and known limits
 
 - Installation and automatic updates have been tested on the developer's own devices only. They may behave differently on other Vivaldi versions or devices.
 - Automatic Updates work only with installation of the **crx file**, in both Windows and Android. 
 - Sync works through a sync folder only. Google Drive and OneDrive show as **Coming soon** and aren't available yet.
-- Android has no session folder and won't get one: it would lose access the same way the sync folder does (see below). Back up by hand with **Export** in **Settings › Sessions and Backups**.
+- On Android, automatic backup to an external folder isn't available. Export your session by hand from **Settings › Storage & backup**.
 - On Android, changing the passphrase, resetting encryption and removing other devices' files aren't available. Do these on Windows.
-- **Android: access to the sync folder doesn't last.** This is a Vivaldi for Android limitation and affects folder sync only; your Trees, tabs and saved sessions are kept inside Arbora and aren't affected.
-  - Vivaldi for Android keeps access to the folder only while an Arbora tab is open. The pop-up doesn't count.
-  - Access is lost when every Arbora tab is closed, when Vivaldi restarts, and when Android puts Vivaldi to sleep. Sync then pauses and Arbora shows **Arbora lost access to the sync folder** with a **Fix** button.
-  - The pop-up can't ask for access itself: Vivaldi closes the pop-up as soon as the question appears. So **the workaround** is to open a small **Arbora sync** tab at the start of your tab bar. Tap **Allow access** there once.
-  - Keep that small tab open: while it's open, Arbora keeps access and sync carries on. If you close it, Arbora may ask again. If it's still open the next time you tap **Fix**, Arbora uses the same tab instead of opening another.
-  - If Vivaldi doesn't give the folder back, choose the same sync folder again in **Settings › Sync**.
+- Android can lose access to the sync folder, for example after an update. **Settings › Sync** then offers **Choose sync folder again**.
 - Windows will ask write permission when selecting a folder. After restart it will ask permission again, but this time it will have the **Allow every visit** option. If selected Windows won't ask again. 
 - Windows and Android includes a **Diagnostic** (debug) settings tab.
 
@@ -184,6 +161,7 @@ What comes next in Arbora's development.
 **Planned, in no particular order**
 
 - Sync through Google Drive and OneDrive.
+- An improved design.
 - Bug reports and feature requests from inside the extension.
 
 ## Licence
