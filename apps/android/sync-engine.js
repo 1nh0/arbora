@@ -416,7 +416,8 @@
           others.push({filename, ...(document ? {name: document.info.deviceName, sourceId: document.info.installKey, platform: document.info.platform,
             updated: document.info.modified, tabs: document.info.tabs, windows: document.windows, icons: document.icons ?? {},
             ...(document.tabFavicons && {tabFavicons: document.tabFavicons}),
-            ...(typeof document.treeNameBoldDefault === 'boolean' && {treeNameBoldDefault: document.treeNameBoldDefault})} :
+            ...(typeof document.treeNameBoldDefault === 'boolean' && {treeNameBoldDefault: document.treeNameBoldDefault}),
+            ...(document.treeNameItalicDefault === true && {treeNameItalicDefault: true})} :
             reason ? {reason} : {passphraseNeeded: true})});
         } catch (error) {
           others.push({filename, reason: deviceReason(error)});

@@ -89,16 +89,23 @@
     }
 
     // ---- folders -------------------------------------------------------------
-    function createFolder(s, {id, name, parentId = null, now}) {
+    /** `afterId`: a tab or folder in the same parent; the new folder goes just below it. Otherwise at the end. */
+    function createFolder(s, {id, name, parentId = null, afterId = null, now}) {
       const clean = cleanName(name);
       if (parentId !== null) folderOf(s, parentId);
       const siblings = s.folders.filter(f => f.parentId === parentId).length;
       const folder = {id, type: parentId === null ? 'tree' : 'folder', name: clean, parentId, order: siblings, icon: null, color: null};
-      return commit(s, {folders: [...s.folders, folder]}, now);
+      if (parentId === null || afterId === null) return commit(s, {folders: [...s.folders, folder]}, now);
+      const ids = orderedChildren(s, parentId).map(item => item.id), index = ids.indexOf(afterId);
+      if (index < 0) fail('ITEM_NOT_FOUND', 'That tab or folder moved. Try again.');
+      ids.splice(index + 1, 0, id);
+      const ranks = new Map(ids.filter(item => item === id || s.folders.some(f => f.id === item)).map((item, i) => [item, i]));
+      return commit(s, {folders: [...s.folders, folder].map(f => f.parentId === parentId ? {...f, order: ranks.get(f.id)} : f),
+        mixedOrder: mixedChildren(s, parentId, ids)}, now);
     }
     function setFolderIcon(s, {folderId, mode, icon, asset, now}) {
       const target = folderOf(s, folderId);
-      if (target.type !== 'folder' && (target.type !== 'tree' || ![null, 'custom'].includes(mode))) fail('INVALID_FOLDER', 'Choose a folder or a Tree custom icon.');
+      if (target.type !== 'folder' && ![null, 'custom'].includes(mode)) fail('INVALID_FOLDER', 'Choose a folder or a Tree custom icon.');
       const {iconMode, ...previous} = target;
       const folders = s.folders.map(f => f.id === folderId ? {
         ...previous, icon, ...(target.type === 'folder' && mode && {iconMode: mode}),
@@ -112,14 +119,20 @@
       if (asset) assets.push(asset);
       return commit(s, {folders, assets}, now);
     }
-    function setTreeNameFont(s, {folderId, weight, boldDefault, now}) {
+    /** One Tree (weight and/or style) or the default for all (boldDefault and/or italicDefault). */
+    function setTreeNameFont(s, {folderId, weight, style, boldDefault, italicDefault, now}) {
       if (folderId !== undefined) {
         const folder = folderOf(s, folderId);
-        if (folder.type === 'folder' || !['default', 'bold', 'normal'].includes(weight)) fail('INVALID_FONT', 'Choose a Tree name font.');
-        return commit(s, {folders: s.folders.map(f => f.id === folderId ? {...f, nameFontWeight: weight} : f)}, now);
+        if (folder.type === 'folder' || (weight === undefined && style === undefined) ||
+            (weight !== undefined && !['default', 'bold', 'normal'].includes(weight)) ||
+            (style !== undefined && !['default', 'italic', 'normal'].includes(style))) fail('INVALID_FONT', 'Choose a Tree name font.');
+        return commit(s, {folders: s.folders.map(f => f.id === folderId ? {...f,
+          ...(weight !== undefined && {nameFontWeight: weight}), ...(style !== undefined && {nameFontStyle: style})} : f)}, now);
       }
-      if (typeof boldDefault !== 'boolean') fail('INVALID_FONT', 'Choose a default Tree name font.');
-      return commit(s, {treeNameBoldDefault: boldDefault}, now);
+      if ((boldDefault === undefined && italicDefault === undefined) ||
+          [boldDefault, italicDefault].some(value => value !== undefined && typeof value !== 'boolean')) fail('INVALID_FONT', 'Choose a default Tree name font.');
+      return commit(s, {...(boldDefault !== undefined && {treeNameBoldDefault: boldDefault}),
+        ...(italicDefault !== undefined && {treeNameItalicDefault: italicDefault})}, now);
     }
     function renameFolder(s, {folderId, name, now}) {
       if (isInbox(s, folderId)) fail('INBOX_PROTECTED', 'The Inbox cannot be renamed.');
@@ -197,10 +210,25 @@
     function deleteEmptyFolder(s, {folderId, now}) {
       if (isInbox(s, folderId)) fail('INBOX_PROTECTED', 'The Inbox cannot be deleted.');
       folderOf(s, folderId);
-      if (s.folders.some(f => f.parentId === folderId) || s.activeTabs.some(t => t.folderId === folderId)) {
-        fail('FOLDER_NOT_EMPTY', 'Move its tabs and subfolders first.');
+      // 16: a Tree or folder that holds only empty folders goes with all of them; any tab inside refuses.
+      const gone = new Set([folderId]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const f of s.folders) if (gone.has(f.parentId) && !gone.has(f.id)) { gone.add(f.id); grew = true; }
       }
-      return commit(s, {folders: compactFolders(s.folders.filter(f => f.id !== folderId))}, now);
+      if (s.activeTabs.some(t => gone.has(t.folderId))) fail('FOLDER_NOT_EMPTY', 'Move its tabs first.');
+      const changes = {folders: compactFolders(s.folders.filter(f => !gone.has(f.id)))};
+      if (s.mixedOrder !== undefined) changes.mixedOrder = s.mixedOrder.filter(entry => !gone.has(entry.folderId))
+        .map(entry => ({...entry, children: entry.children.filter(id => !gone.has(id))}));
+      return commit(s, changes, now);
+    }
+
+    /** 18: forgets closed tabs for good: `ids`, or every one when `ids` is null (Clear all). */
+    function deleteClosed(s, {ids, now}) {
+      const gone = ids === null ? null : new Set(ids);
+      const closedTabs = gone ? s.closedTabs.filter(t => !gone.has(t.id)) : [];
+      if (closedTabs.length === s.closedTabs.length) return s;
+      return commit(s, {closedTabs}, now);
     }
 
     // ---- tabs ------------------------------------------------------------------
@@ -294,7 +322,7 @@
     }
 
     return Object.freeze({orderedChildren,mixedChildren,migrateOrder,setTreeNameFont, newSession, stamp, representTab, createFolder, setFolderIcon, renameFolder, moveFolder, reorderFolder,
-      deleteEmptyFolder, adoptTabs, refreshTab, moveTabs, reorderTab, closeTab, reopenTab});
+      deleteEmptyFolder, deleteClosed, adoptTabs, refreshTab, moveTabs, reorderTab, closeTab, reopenTab});
   }
   return Object.freeze({create});
 });

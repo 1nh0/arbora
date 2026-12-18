@@ -35,25 +35,23 @@
     return ids;
   }
 
-  async function plan({device, windowId, treeId, replace, session, runtime, core, model, now, iconPngs = {}}) {
-    // Replace keeps the Inbox and the session's own icon, so it keeps the images they use; the rest is
-    // pruned below. Starting from no images at all made such a session fail validation (asset-reference).
-    const kept = replace
-      ? usedAssetIds({...session, folders: session.folders.filter(f => f.id === session.inboxId), activeTabs: [], closedTabs: []})
-      : null;
-    let assets = (session.assets || []).filter(asset => !kept || kept.has(asset.id));
-    const iconFor = async (iconId) => {
+  /** Reads a source's icon for a session, adding its image to `assets`. A saved session's own images are used as they are. */
+  function iconReader({device, assets, iconPngs = {}}) {
+    return async (iconId) => {
       const entry = iconId && device.icons?.[iconId];
       if (!entry) return null;
       if (typeof entry.emoji === 'string') {
         const value = entry.emoji;
         return singleEmoji(value) ? {type:'unicode', value} : null;
       }
-      const base64 = typeof iconPngs?.[iconId] === 'string' ? iconPngs[iconId] : null;
-      if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || !isPng(base64)) return null;
+      const own = device.ownIcons === true;
+      const base64 = own ? entry.data : typeof iconPngs?.[iconId] === 'string' ? iconPngs[iconId] : null;
+      if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || !own && !isPng(base64)) return null;
       const id = await localId(device.sourceId, {kind:'icon', id:[iconId, base64]});
+      const same = assets.find(asset => asset.base64 === base64);
+      if (same) return {type:'asset', assetId:same.id};
       if (!assets.some(asset => asset.id === id)) {
-        const asset = {id, mime:'image/png', base64};
+        const asset = {id, mime:own ? entry.mime : 'image/png', base64};
         const size = assetBytes(asset);
         const total = assets.reduce((sum, a) => sum + assetBytes(a), 0);
         if (size < 12 || size > MAX_ASSET_BYTES || assets.length >= MAX_ASSETS || total + size > MAX_TOTAL_ASSET_BYTES) return null;
@@ -61,6 +59,16 @@
       }
       return {type:'asset', assetId:id};
     };
+  }
+
+  async function plan({device, windowId, treeId, replace, session, runtime, core, model, now, iconPngs = {}}) {
+    // Replace keeps the Inbox and the session's own icon, so it keeps the images they use; the rest is
+    // pruned below. Starting from no images at all made such a session fail validation (asset-reference).
+    const kept = replace
+      ? usedAssetIds({...session, folders: session.folders.filter(f => f.id === session.inboxId), activeTabs: [], closedTabs: []})
+      : null;
+    let assets = (session.assets || []).filter(asset => !kept || kept.has(asset.id));
+    const iconFor = iconReader({device, assets, iconPngs});
     const inbox = session.folders.find(f => f.id === session.inboxId);
     const folders = replace ? [inbox] : [...session.folders];
     const activeTabs = replace ? [] : [...session.activeTabs];
@@ -119,6 +127,9 @@
           // An added Tree keeps its source appearance without changing the other Trees' default.
           folders[index] = {...folders[index], nameFontWeight: !replace && weight === 'default' && typeof device.treeNameBoldDefault === 'boolean'
             ? device.treeNameBoldDefault ? 'bold' : 'normal' : weight};
+          const slant = node.nameFontStyle ?? 'default';
+          const style = !replace && slant === 'default' && device.treeNameItalicDefault === true ? 'italic' : slant;
+          if (style !== 'default' || folders[index].nameFontStyle !== undefined) folders[index] = {...folders[index], nameFontStyle: style};
         }
         const children = [];
         for (const child of node.children) { const childId = await visit(child, id, active); if (childId) children.push(childId); }
@@ -137,14 +148,15 @@
       }
     }
     if (!matched) throw Error('The selected synced Trees are no longer available.');
-    const draft = {...session, ...(replace && {treeNameBoldDefault: device.treeNameBoldDefault ?? false}), folders, activeTabs, closedTabs:closedTabs.filter(t => !restored.has(t.id))};
+    const draft = {...session, ...(replace && {treeNameBoldDefault: device.treeNameBoldDefault ?? false,
+      ...((device.treeNameItalicDefault === true || session.treeNameItalicDefault !== undefined) && {treeNameItalicDefault: device.treeNameItalicDefault === true})}), folders, activeTabs, closedTabs:closedTabs.filter(t => !restored.has(t.id))};
     const used = usedAssetIds(draft);
     assets = assets.filter(asset => used.has(asset.id));
     const nextSession = core.validateSession({...draft, mixedOrder:Object.entries(mixed).map(([folderId,children])=>({folderId,children})), assets, revision:session.revision + 1, updatedAt:model.stamp(session, now)});
     const icons = folders.filter(folder => folder.icon).length;
     return {session:nextSession, mixed, first:preferred || first, count:restored.size, icons, skipped};
   }
-  const api = {plan};
+  const api = {plan, iconReader};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.AndroidSyncRestore = api;
 })();

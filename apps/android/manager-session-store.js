@@ -13,6 +13,7 @@
   const KEY = 'arboraAndroidSessionV1';
   const LIBRARY_KEY = 'arboraAndroidSessionLibraryV1';
   const MAX_NAMED = 30;
+  const MAX_AUTOMATIC = 5; // saved by Arbora before a replace; only these are ever removed by Arbora
   const KIND = 'arbora-android-session-store';
   const STORE_VERSION = 1;
   const MESSAGES = {
@@ -111,7 +112,7 @@
     async function namedEntries() {
       const raw = (await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
       if (raw === undefined) return [];
-      if (!Array.isArray(raw) || raw.length > MAX_NAMED ||
+      if (!Array.isArray(raw) || raw.length > MAX_NAMED + MAX_AUTOMATIC ||
           raw.some(entry => typeof entry?.id !== 'string' || typeof entry.name !== 'string' ||
             typeof entry.savedAt !== 'string' || typeof entry.canonical !== 'string')) {
         throw Error('Manager: The named session library could not be read. It was kept unchanged.');
@@ -124,15 +125,23 @@
     }
     async function saveNamed(entry) {
       const entries = await namedEntries();
-      if (entries.length >= MAX_NAMED) throw Error('Manager: Export or remove a named copy before saving another.');
+      if (entries.filter(saved => saved.automatic !== true).length >= MAX_NAMED) {
+        throw Error('Manager: Export or remove a saved session before saving another.');
+      }
       await writeNamed([entry, ...entries]);
+    }
+    async function saveAutomatic(entry) {
+      const entries = await namedEntries();
+      let kept = 1;
+      await writeNamed([{...entry, automatic: true},
+        ...entries.filter(saved => saved.automatic !== true || ++kept <= MAX_AUTOMATIC)]);
     }
     async function removeNamed(id) {
       const entries = await namedEntries();
-      if (!entries.some(entry => entry.id === id)) throw Error('Manager: Named copy unavailable.');
+      if (!entries.some(entry => entry.id === id)) throw Error('Manager: That saved session is no longer available.');
       await writeNamed(entries.filter(entry => entry.id !== id));
     }
-    return Object.freeze({KEY, load, commit, namedEntries, saveNamed, removeNamed,
+    return Object.freeze({KEY, load, commit, namedEntries, saveNamed, saveAutomatic, removeNamed,
       rollbackSource: () => rollback, rollbackOrder: () => rollbackOrder, status: () => ({status, code}), snapshot: () => state});
   }
   return Object.freeze({KEY, KIND, STORE_VERSION, create});

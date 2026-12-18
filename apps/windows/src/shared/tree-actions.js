@@ -23,6 +23,11 @@ function subtreeDepth(node) {
   return 1 + Math.max(0, ...node.children.map(subtreeDepth));
 }
 
+// 16: a Tree that holds only empty folders can be closed with them.
+function hasTab(node) {
+  return node.kind === 'tab' || Boolean(node.children?.some(hasTab));
+}
+
 function contains(node, id) {
   return node.id === id || node.children?.some((child) => contains(child, id));
 }
@@ -131,8 +136,10 @@ export function applyMove(sources, target, position) {
 export function applyTreeAction(state, action, currentWindowId) {
   const { type, id } = action;
   if (type === 'set-tree-name-default') {
-    if (typeof action.bold !== 'boolean') throw new TypeError('Invalid Tree name default.');
-    state.treeNameBoldDefault = action.bold;
+    const bold = typeof action.bold === 'boolean', italic = typeof action.italic === 'boolean';
+    if ((!bold && !italic) || (action.bold !== undefined && !bold) || (action.italic !== undefined && !italic)) throw new TypeError('Invalid Tree name default.');
+    if (bold) state.treeNameBoldDefault = action.bold;
+    if (italic) state.treeNameItalicDefault = action.italic;
     return;
   }
   if (type === 'expand-view') {
@@ -210,7 +217,13 @@ export function applyTreeAction(state, action, currentWindowId) {
   const { node, nodes, depth } = item;
   switch (type) {
     case 'set-tree-name-font':
-      if (node.kind !== 'tree' || !['default', 'bold', 'normal'].includes(action.weight)) break;
+      if (node.kind !== 'tree') break;
+      if (action.style !== undefined) {
+        if (!['default', 'italic', 'normal'].includes(action.style)) break;
+        node.nameFontStyle = action.style;
+        return;
+      }
+      if (!['default', 'bold', 'normal'].includes(action.weight)) break;
       node.nameFontWeight = action.weight;
       return;
     case 'expand-all': {
@@ -267,7 +280,7 @@ export function applyTreeAction(state, action, currentWindowId) {
     }
     case 'close-tree':
       if (node.kind !== 'tree' || node.isDefault) break;
-      if (node.children.length) throw new Error('Only empty Trees can be closed.');
+      if (node.children.some(hasTab)) throw new Error('Only Trees without tabs can be closed.');
       nodes.splice(nodes.indexOf(node), 1);
       return;
     case 'drop': {

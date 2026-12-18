@@ -1063,6 +1063,8 @@ export function startReciprocity(browser, liveState, {
         });
         if (Object.hasOwn(replacement, 'treeNameBoldDefault')) draft.treeNameBoldDefault = replacement.treeNameBoldDefault;
         else delete draft.treeNameBoldDefault;
+        if (Object.hasOwn(replacement, 'treeNameItalicDefault')) draft.treeNameItalicDefault = replacement.treeNameItalicDefault;
+        else delete draft.treeNameItalicDefault;
         draft.viewExpanded = replacement.viewExpanded;
       }, { bindings: true, waitForSave: true });
       T.mark('replace: Trees shown (rows bound, state saved)', { windows: opened.length, rows: opened.reduce((sum, { modelTabs }) => sum + modelTabs.size, 0) });
@@ -1433,6 +1435,8 @@ export function startReciprocity(browser, liveState, {
         });
         if (Object.hasOwn(replacement, 'treeNameBoldDefault')) draft.treeNameBoldDefault = replacement.treeNameBoldDefault;
         else delete draft.treeNameBoldDefault;
+        if (Object.hasOwn(replacement, 'treeNameItalicDefault')) draft.treeNameItalicDefault = replacement.treeNameItalicDefault;
+        else delete draft.treeNameItalicDefault;
         draft.viewExpanded = replacement.viewExpanded;
       }, { bindings: true, waitForSave: true });
       T.mark('replace: Trees shown (rows bound, state saved)', { windows: opened.length, rows: opened.reduce((sum, { modelTabs }) => sum + modelTabs.size, 0) });
@@ -2482,16 +2486,39 @@ export function startReciprocity(browser, liveState, {
     siblings.splice(anchor ? anchor.index + 1 : siblings.length, 0, ...copies);
   }
 
-  async function openSyncedItems(items, nativeWindowId) {
+  // 5: a page that already waits loose in Dynamic moves into the new Tree or folder instead of opening twice.
+  // Tabs in the user's own Trees stay where they are, and a second copy opens.
+  function looseInDynamic(modelWindowId, sourceTabs) {
+    const window = snapshot().windows.find(({ id }) => id === modelWindowId);
+    const loose = (window?.trees.find(({ isDefault }) => isDefault)?.children ?? []).filter((node) => node.kind === 'tab');
+    const taken = new Set();
+    const reuse = new Map();
+    for (const node of sourceTabs) {
+      if (!node.url) continue;
+      const key = duplicateKey(node.url, node.title);
+      const found = loose.find((tab) => !taken.has(tab.id) && duplicateKey(tab.url, tab.title) === key) ??
+        loose.find((tab) => !taken.has(tab.id) && tab.url === node.url);
+      if (found) { taken.add(found.id); reuse.set(node.id, found.id); }
+    }
+    return reuse;
+  }
+
+  // `targetId`: the Tree or folder the user chose for a synced or saved folder (5: a folder asks where).
+  async function openSyncedItems(items, nativeWindowId, targetId) {
     if (!Array.isArray(items) || !items.length || items.some((item) => !['tree', 'folder'].includes(item?.kind))) {
       throw new TypeError('Expected a synced Tree or folder.');
     }
     const { modelWindowId, anchorId, index } = await syncedPlacement(nativeWindowId);
+    if (targetId !== undefined) {
+      const place = findInWindows(snapshot(), targetId);
+      if (!place || place.node.kind === 'tab' || place.window.id !== modelWindowId) throw new Error('Choose a Tree or folder in this window.');
+    }
     const sourceTabs = [...tabsInOrder(items)];
+    const reuse = looseInDynamic(modelWindowId, sourceTabs);
     const opened = new Map();
     restoring = true;
     try {
-      const openable = sourceTabs.filter((node) => syncedTarget(node));
+      const openable = sourceTabs.filter((node) => !reuse.has(node.id) && syncedTarget(node));
       const at = (node) => (items[0].kind === 'folder' && index >= 0 ? { index: index + openable.indexOf(node) } : {});
       let next = 0;
       // The first tab that opens is the active one; the rest open in the background.
@@ -2507,21 +2534,36 @@ export function startReciprocity(browser, liveState, {
         (node, url) => browser.tabs.create({ windowId: nativeWindowId, url, ...at(node), active: false }), opened);
       const firstId = opened.keys().next().value;
       const cloned = new Map();
-      function clone(node) {
-        const copy = { ...node, id: crypto.randomUUID() };
-        if (node.kind === 'tab') {
-          if (!opened.has(node.id)) return null;
-          copy.unread = node.id !== firstId;
-          cloned.set(node.id, copy.id);
-        } else copy.children = node.children.map(clone).filter(Boolean);
-        return copy;
-      }
-      const copies = items.map(clone);
+      let moved = 0;
       await change((draft) => {
         const window = draft.windows.find(({ id }) => id === modelWindowId);
         if (!window) throw new Error('This window is no longer open.');
+        const dynamic = window.trees.find(({ isDefault }) => isDefault);
+        const take = (id) => {
+          const at = dynamic ? dynamic.children.findIndex((node) => node.id === id) : -1;
+          return at < 0 ? null : dynamic.children.splice(at, 1)[0];
+        };
+        function clone(node) {
+          if (node.kind === 'tab' && reuse.has(node.id)) {
+            const existing = take(reuse.get(node.id));
+            if (existing) { moved++; cloned.set(node.id, existing.id); }
+            return existing;
+          }
+          const copy = { ...node, id: crypto.randomUUID() };
+          if (node.kind === 'tab') {
+            if (!opened.has(node.id)) return null;
+            copy.unread = node.id !== firstId;
+            cloned.set(node.id, copy.id);
+          } else copy.children = node.children.map(clone).filter(Boolean);
+          return copy;
+        }
+        const copies = items.map(clone);
+        const place = targetId === undefined ? null : findInWindows(draft, targetId);
         if (copies[0].kind === 'tree') window.trees.push(...copies);
-        else insertSyncedBelowActive(window, anchorId, copies);
+        else if (place?.node.children) {
+          place.node.children.push(...copies);
+          place.node.expanded = true;
+        } else insertSyncedBelowActive(window, anchorId, copies);
         for (const [sourceId, tab] of opened) tabs.set(tab.id, tabBinding(cloned.get(sourceId), tab));
         if (opened.size) expandAndActivate(window, cloned.get(firstId));
       }, { bindings: true });
@@ -2529,7 +2571,7 @@ export function startReciprocity(browser, liveState, {
         T.mark('synced: Trees shown', { rows: opened.size });
         if (![...tabs.values()].some(({ pending, demand }) => pending && !demand) && !registration.running) T.end('nothing to load');
       }
-      if (opened.size < sourceTabs.length) throw new Error("Arbora couldn't open every tab.");
+      if (opened.size + moved < sourceTabs.length) throw new Error("Arbora couldn't open every tab.");
     } finally {
       restoring = false;
     }
@@ -2559,7 +2601,10 @@ export function startReciprocity(browser, liveState, {
       if (opened.length) await change((draft) => {
         const window = draft.windows.find(({ id }) => id === modelWindowId);
         if (!window) throw new Error('This window is no longer open.');
-        insertSyncedBelowActive(window, anchorId, opened.map(({ tab }) => tab));
+        // 5: a tab opened from Synced tabs or a session goes to Dynamic.
+        const dynamic = window.trees.find(({ isDefault }) => isDefault);
+        if (dynamic) dynamic.children.push(...opened.map(({ tab }) => tab));
+        else insertSyncedBelowActive(window, anchorId, opened.map(({ tab }) => tab));
         for (const { native, tab } of opened) tabs.set(native.id, tabBinding(tab.id, native));
         if (active) expandAndActivate(window, opened[0].tab.id);
       }, { bindings: true });
@@ -2649,7 +2694,7 @@ export function startReciprocity(browser, liveState, {
 
   async function run({
     type, tabId, parentId, index, url, active, name, ids, confirmedCount, target: targetId, position, groupKey, key, value, trees, synced,
-    items, targetNativeWindowId, tabs: syncedTabs, receivedAt,probe,
+    items, targetNativeWindowId, placeId, tabs: syncedTabs, receivedAt,probe,
   }) {
     if (incognito && ['set-view-visibility', 'restore-closed', 'delete-closed', 'open-trees-window', 'open-private-window'].includes(type)) {
       throw new Error('This action is unavailable.');
@@ -2668,7 +2713,7 @@ export function startReciprocity(browser, liveState, {
     if (type === 'move-items') return moveItems(current, ids, targetId, position);
     if (type === 'new-window') return browser.windows.create(incognito ? { incognito: true } : {}).then(() => undefined);
     if (type === 'open-trees-window') return openTreesWindow(trees, { synced });
-    if (type === 'open-synced-items') return openSyncedItems(items, targetNativeWindowId);
+    if (type === 'open-synced-items') return openSyncedItems(items, targetNativeWindowId, placeId);
     if (type === 'open-synced-tabs') return openSyncedTabs(syncedTabs, targetNativeWindowId, active);
     if (type === 'close-folder') {
       const folder = findInWindows(current, ids[0])?.node;

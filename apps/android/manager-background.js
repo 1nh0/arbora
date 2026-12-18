@@ -9,7 +9,7 @@
   let pendingActiveTab;
   const SCOPE_KEY = 'arboraAndroidSessionScopeV1';
   const DASHBOARD = 'dashboard.html';
-  const QUICK_POPUP = 'quick-popup.html';
+  const QUICK_POPUP = 'dashboard.html?popup'; // the same page, laid out as the pop-up
   const INTENT_KEY = 'arboraAndroidDashboardIntentV1';
   const MODES = new Set(['tab','popup']);
   let pending = Promise.resolve();
@@ -32,7 +32,7 @@
   }
   async function settings() {
     const raw = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
-    const mode = raw && MODES.has(raw.launchMode) ? raw.launchMode : 'tab';
+    const mode = raw && MODES.has(raw.launchMode) ? raw.launchMode : 'popup'; // 27: a fresh install opens the pop-up
     return {schemaVersion: 1, launchMode: mode};
   }
   async function applyActionMode(mode) {
@@ -337,7 +337,7 @@ chrome.action.onClicked.addListener(() => {
   const treeChanged = () => { try { globalThis.ArboraSyncWorker?.changed(); } catch (_) { /* sync not loaded */ } };
   globalThis.ArboraAndroidRestore = async op => {
     const result = await service().syncRestore(op);
-    if (op.type === 'apply') treeChanged();
+    if (['apply', 'open'].includes(op.type)) treeChanged();
     return result;
   };
   async function state() {
@@ -440,8 +440,8 @@ chrome.action.onClicked.addListener(() => {
     };
     serial(async () => {
       const fullOnly=['SET_MODE','LAUNCH_DIAGNOSTIC','CHECK_LAUNCH_CAPABILITIES','SESSION_FILES','NATIVE_REVIEW','JOURNAL_SNAPSHOT'];
-      if (fullOnly.includes(message.action) && sender.url!==chrome.runtime.getURL(DASHBOARD))
-        throw Error('Manager: Open Full Dashboard for this operation.');
+      if (fullOnly.includes(message.action) && ![DASHBOARD,QUICK_POPUP].some(page=>sender.url===chrome.runtime.getURL(page)))
+        throw Error('Manager: Open Arbora for this operation.');
       switch (message.action) {
         case 'STATE': return state();
         case 'JOURNAL_SNAPSHOT': {
@@ -455,6 +455,15 @@ chrome.action.onClicked.addListener(() => {
           if (['tree','settings','diagnostics','files'].includes(message.section))
             await chrome.storage.local.set({[INTENT_KEY]:{section:message.section}});
           return openDashboard();
+        }
+        case 'OPEN_POPUP': {
+          if (typeof chrome.action.openPopup !== 'function') throw Error('Manager: This browser can’t open the pop-up from here.');
+          // With the Dashboard as the icon's action there is no pop-up set, so set it just for this.
+          await applyActionMode('popup');
+          try { await chrome.action.openPopup(); }
+          catch (_) { throw Error('Manager: The browser didn’t open the pop-up.'); }
+          finally { await applyActionMode((await settings()).launchMode); }
+          return {opened: true};
         }
         case 'CONSUME_DASHBOARD_INTENT': {
           if (sender.url !== chrome.runtime.getURL(DASHBOARD)) throw Error('Manager: Full dashboard required.');

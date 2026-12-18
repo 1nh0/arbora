@@ -198,11 +198,7 @@
       const {session, runtime} = store.snapshot();
       const tabs = eligible(live.tabs);
       const plan = Runtime.plan(session, runtime, tabs, {represent, core, now: now()});
-      // `eligible` keeps only the fields the Tree needs, so the hibernated flag is read from the browser's list.
-      const discarded = new Set((live.tabs || []).filter(t => t?.discarded === true).map(t => t.id));
       return {
-        // Saved tabs whose linked browser tab is hibernated (discarded), for the Hibernated Tabs section.
-        hibernated: session.activeTabs.filter(t => discarded.has(Runtime.nativeFor(runtime, t.id))).map(t => t.id),
         // Diagnostics (0.9.1): browser tab ID per saved tab, and the browser-session state behind each decision.
         nativeIds: Object.fromEntries(runtime.bindings.map(([nativeId, uuid]) => [uuid, nativeId])),
         runtimeInfo: {firstBrowserSession: runtime.creationScope !== null && runtime.creationScope === runtime.scope,
@@ -461,7 +457,7 @@
     }
     function folderIconChange(session, folderId, mode, data, text) {
       const folder = session.folders.find(f => f.id === folderId);
-      if (folder?.type !== 'folder' && (folder?.type !== 'tree' || ![null, 'custom'].includes(mode))) fail('Choose an existing folder or Tree.');
+      if (!folder || (folder.type !== 'folder' && ![null, 'custom'].includes(mode))) fail('Choose an existing folder or Tree.');
       const existing = session.assets.find(asset => asset.id === folder.icon?.assetId);
       if (folder.iconMode === mode && existing?.base64 === data &&
           (folder.icon?.value ?? null) === (text ?? null)) return session;
@@ -516,10 +512,19 @@
       SET_FOLDER_ICON: changeFolderIcon,
       SET_TREE_NAME_FONT: op => commit(sessionEdit(s => Model.setTreeNameFont(s, {...op, now: now()}))),
       CREATE_FOLDER: op => { const id = newId(); return commit(({session, runtime}) =>
-        ({session: Model.createFolder(session, {id, name: op.name, parentId: op.parentId ?? null, now: now()}), runtime, result: {folderId: id}})); },
+        ({session: Model.createFolder(session, {id, name: op.name, parentId: op.parentId ?? null, afterId: op.afterId ?? null, now: now()}), runtime, result: {folderId: id}})); },
       RENAME_FOLDER: op => commit(sessionEdit(s => Model.renameFolder(s, {folderId: op.folderId, name: op.name, now: now()}))),
       MOVE_FOLDER: op => commit(sessionEdit(s => Model.moveFolder(s, {folderId: op.folderId, parentId: op.parentId ?? null, now: now()}))),
       REORDER_FOLDER: op => reorder(op, true),
+      DELETE_CLOSED: op => {
+        if (op.all !== true && (!Array.isArray(op.ids) || !op.ids.length || !op.ids.every(id => typeof id === 'string'))) fail('Choose closed tabs to delete.');
+        return commit(({session, runtime}) => {
+          const next = Model.deleteClosed(session, {ids: op.all === true ? null : op.ids, now: now()});
+          const kept = new Set(next.closedTabs.map(t => t.id)), gone = new Set(session.closedTabs.filter(t => !kept.has(t.id)).map(t => t.id));
+          return {session: next, runtime: runtime.closedSurvivors ? {...runtime, closedSurvivors: runtime.closedSurvivors.filter(id => !gone.has(id))} : runtime,
+            result: {deleted: gone.size}};
+        });
+      },
       DELETE_EMPTY_FOLDER: op => commit(sessionEdit(s => Model.deleteEmptyFolder(s, {folderId: op.folderId, now: now()}))),
       MOVE_TABS: async op => {
         const tabIds = selection(op.tabIds);
@@ -553,8 +558,7 @@
       ADD_DEVICE_TABS: addDeviceTabs,
       OPEN_ALL_NOT_OPEN: openAllNotOpen,
       OPEN_NEXT_NOT_OPEN: openNextNotOpen,
-      CLOSE_TABS: closeTabs,
-      WAKE_TABS: wakeTabs
+      CLOSE_TABS: closeTabs
     };
     /** Explicit (AD3, Close other duplicates): close several saved tabs. An open tab's browser tab is
      *  closed first; every record moves to Closed Tabs with its path, as Close does for one tab. */
@@ -584,18 +588,6 @@
       globalThis.ArboraDebug?.log('close-tabs-done', {closed, failed});
       return {result: {closed, failed}};
     }
-    /** Explicit (AD6, Wake all): load hibernated browser tabs again, without activating them. */
-    async function wakeTabs(op) {
-      if (op?.confirmed !== true) fail('Confirm waking these tabs first. Nothing changed.');
-      const {runtime} = store.snapshot();
-      let woken = 0;
-      for (const tabId of selection(op.tabIds)) {
-        const nativeId = Runtime.nativeFor(runtime, tabId);
-        if (nativeId === null) continue;
-        try { await chrome.tabs.reload(nativeId); woken++; } catch (_) { /* closed meanwhile */ }
-      }
-      return {result: {woken}};
-    }
     /** Saved tabs that aren't open, in the order the Tree shows them (Inbox, then each Tree, folders before tabs). */
     function notOpenInTreeOrder(session, runtime) {
       const byOrder = (a, b) => (a.order - b.order) || String(a.id).localeCompare(String(b.id));
@@ -615,7 +607,9 @@
       // picked (opening it would fail with ALREADY_OPEN and stop Open all).
       await commit(reconcile((await observe()).tabs));
       const {session, runtime} = store.snapshot();
-      const targets = notOpenInTreeOrder(session, runtime);
+      const waiting = notOpenInTreeOrder(session, runtime);
+      // Only these, in this order: the tabs that were just brought in from Synced tabs or a session.
+      const targets = Array.isArray(op.tabIds) ? op.tabIds.map(id => waiting.find(t => t.id === id)).filter(Boolean) : waiting;
       if (!targets.length) return {result: {opened: false, remaining: 0}};
       const opened = await openInBrowser({tabId: targets[0].id, confirmed: true, background: true});
       return {result: {opened: true, nativeId: opened?.result?.nativeId ?? null, remaining: targets.length - 1}};
@@ -709,16 +703,30 @@
       }
       return name;
     }
+    /** Before a replace: if the current session can't be saved, the replace doesn't run. */
+    const activeLogical = async runtime => { try { return Runtime.uuidFor(runtime, (await observe()).activeNativeTabId); } catch (_) { return null; } };
+    async function saveBefore(what, session) {
+      const at = now(), activeTabId = await activeLogical(store.snapshot().runtime);
+      const day = new Date(at).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+      try {
+        await store.saveAutomatic({id: newId(), name: `Before ${what}, ${day}`, savedAt: at, activeTabId, canonical: core.serializeSession(session)});
+      } catch (error) {
+        debug()?.log('automatic-save-failed', {what, code: error?.code});
+        fail('Arbora couldn’t save your current session first, so nothing was changed. ' +
+          (error?.code === 'STORAGE_FULL' ? 'Browser storage is full: remove a saved session and try again.' : 'Try again.'));
+      }
+    }
     function sessionFiles(op) {
       return serial(async () => {
         requireReady(await ready());
         const {session, runtime} = store.snapshot();
         switch (op?.type) {
           case 'LIST':
-            return {entries: (await store.namedEntries()).map(({id, name, savedAt}) => ({id, name, savedAt})),
+            return {entries: (await store.namedEntries()).map(({id, name, savedAt, automatic}) => ({id, name, savedAt, automatic: automatic === true})),
               rollback: store.rollbackSource() !== null};
           case 'SAVE':
-            await store.saveNamed({id: newId(), name: namedLabel(op.name), savedAt: now(), canonical: core.serializeSession(session)});
+            await store.saveNamed({id: newId(), name: namedLabel(op.name), savedAt: now(),
+              activeTabId: await activeLogical(runtime), canonical: core.serializeSession(session)});
             return {saved: true};
           case 'REMOVE':
             await store.removeNamed(op.id);
@@ -727,6 +735,18 @@
             const source = await portableSource(op, session);
             return {canonical: core.serializeSession(source), name: 'arbora-session-' + source.sessionId + '.json'};
           }
+          // What is inside a saved session, to choose from; and opening the chosen parts.
+          case 'CONTENTS':
+          case 'OPEN_PARTS': {
+            const entry = (await store.namedEntries()).find(candidate => candidate.id === op.id);
+            if (!entry) fail('That session copy is unavailable.');
+            const device = parts().fromSession(validatedSource(entry.canonical), entry.name);
+            if (op.type === 'CONTENTS') return device;
+            if (!Array.isArray(op.ids) || !op.ids.length) fail('Choose what to open first.');
+            return openParts(device, op);
+          }
+          case 'PREVIEW_RESTORE':
+          case 'RESTORE': return restoreSaved(op);
           case 'PREVIEW': {
             const source = await portableSource(op, session);
             return {expectedRevision: session.revision, folders: source.folders.length,
@@ -750,11 +770,69 @@
               provisional: (runtime.provisional || []).filter(id => bound.has(id)),
               closedSurvivors: (runtime.closedSurvivors || []).filter(id => next.closedTabs.some(tab => tab.id === id)),
               pendingNativeOpen: runtime.pendingNativeOpen === true};
+            await saveBefore(op.source === 'file' ? 'import' : 'replace', session);
             return commit(() => ({session: next, runtime: cleared, keepRollback: true}));
           }
           default: return fail('Unsupported session file operation.');
         }
       });
+    }
+    const parts = () => typeof module === 'object' && module.exports ? require('./open-parts.js') : globalThis.ArboraOpenParts;
+    function requireNoPending() {
+      const {runtime} = store.snapshot();
+      if (runtime.pendingNativeOpen || runtime.restoreClose?.length) fail('Review the unfinished browser operation first.');
+    }
+    /** Puts the chosen Trees, folders and tabs into the Tree. The page then opens `open`, one tab after another. */
+    async function openParts(device, op) {
+      requireNoPending();
+      await commit(reconcile((await observe()).tabs)); // know which tabs are open before looking for the same page
+      const {session, runtime} = store.snapshot();
+      const plan = await parts().plan({device, pick: {windowId: op.windowId, nodeId: op.nodeId, ids: op.ids}, folderId: op.folderId ?? null,
+        session, runtime, core, model: Model, newId, now: now(), iconPngs: op.iconPngs, openable: url => Runtime.savedOpenEligibility(url).eligible});
+      await commit(() => ({session: plan.session}));
+      const {created, open, count, moved, already, manual} = plan;
+      debug()?.log('open-parts', {folders: created.length, tabs: count, open: open.length, moved, already, manual});
+      return {created, open, count, moved, already, manual};
+    }
+    /** Every open tab, for a replace. Refused unless Vivaldi's list is complete and matches the Tree. */
+    async function tabsToClose() {
+      const {session, runtime} = store.snapshot();
+      const log = (event, details) => debug()?.log('restore-' + event, details);
+      const live = await observe(), old = eligible(live.tabs).sort((a, b) => a.id - b.id);
+      log('old-tabs', {tabs: old.length, loading: old.filter(t => t.loading).length, noUrl: old.filter(t => !t.url).length, bindings: runtime.bindings.length});
+      // A saved tab that now shows an Arbora page is still reported: it isn't missing, and it stays open.
+      const observed = new Set(old.map(t => t.id)), reported = new Set(live.allIds || live.tabs.map(t => t.id)), bound = new Map(runtime.bindings), saved = new Map(session.activeTabs.map(t => [t.id, t.url]));
+      const mismatch = t => saved.get(bound.get(t.id)) !== t.url, unbound = runtime.bindings.filter(([id]) => !reported.has(id)).length;
+      if (observed.size !== old.length || old.some(t => !t.url || t.loading || mismatch(t)) || unbound) {
+        log('unstable', {duplicates: old.length - observed.size, loading: old.filter(t => t.loading).length, noUrl: old.filter(t => !t.url).length,
+          urlMismatch: old.filter(t => t.url && !t.loading && mismatch(t)).length, bindingsNotOpen: unbound});
+        fail('Vivaldi has not reported a stable inventory of the old tabs. Refresh before replacing.');
+      }
+      return old.map(({id, url, windowId}) => ({id, url, windowId}));
+    }
+    /** Restore a saved session: the open tabs close, and its Trees, folders and tabs take their place. */
+    async function restoreSaved(op) {
+      requireNoPending();
+      if (op.type === 'PREVIEW_RESTORE') await commit(reconcile((await observe()).tabs));
+      const {session, runtime: before} = store.snapshot();
+      const entry = (await store.namedEntries()).find(candidate => candidate.id === op.id);
+      if (!entry) fail('That session copy is unavailable.');
+      const source = validatedSource(entry.canonical), close = await tabsToClose();
+      const token = await evidenceToken([session.revision, entry.id, close]);
+      if (op.type === 'PREVIEW_RESTORE') return {token, closing: close.length, count: source.activeTabs.length};
+      if (op.confirmed !== true || op.token !== token) fail('The open tabs or the Tree changed. Try Restore again.');
+      const updatedAt = new Date(Math.max(Date.parse(source.updatedAt), Date.parse(Model.stamp(session, now())))).toISOString();
+      const next = core.validateSession({...source, revision: session.revision + 1, updatedAt});
+      const runtime = {...Runtime.empty(), scope: before.scope, preventInitialAdoption: true, restoreClose: close, syncedOrder: {}};
+      await saveBefore('restore', session);
+      await commit(() => ({session: next, runtime, keepRollback: true}));
+      // The tab that was in front when the session was saved; the rest open when tapped.
+      const waiting = notOpenInTreeOrder(next, runtime), first = waiting.find(t => t.id === entry.activeTabId) || waiting[0];
+      if (first) {
+        try { await openInBrowser({tabId: first.id, confirmed: true}); }
+        catch (error) { debug()?.log('restore-first-tab-failed', {error}); return {saved: true, openFailed: true, remaining: close.length}; }
+      }
+      return {saved: true, ...await finishRestoreClose()};
     }
     function uniqueUrls(records) {
       const index = new Map();
@@ -949,6 +1027,7 @@
       if ((again.browserTabCount ?? again.queriedTabs ?? againTabs.length) !== observed ||
           inventory(againTabs) !== inventory(tabs))
         fail('The browser did not report the same inventory twice in a row. Preview again.');
+      await saveBefore('reset', session);
       await commit(() => ({session: next, runtime: nextRuntime, keepRollback: true}));
       return {...summary, count: next.activeTabs.length};
     }
@@ -1011,6 +1090,7 @@
         const {session, runtime} = store.snapshot();
         if (op.type === 'pending') return {remaining:runtime.restoreClose?.length || 0, review:runtime.restoreReview || 0};
         if (op.type === 'retry') { log('retry-close'); return finishRestoreClose(); }
+        if (op.type === 'open') return openParts(op.device, op);
         if (!['preview','apply'].includes(op.type) || !['add','replace'].includes(op.mode)) fail('Unknown restore option.');
         if (runtime.pendingNativeOpen || runtime.restoreClose?.length) {
           log('blocked', {pendingNativeOpen:Boolean(runtime.pendingNativeOpen), restoreClose:runtime.restoreClose?.length || 0});
@@ -1020,21 +1100,7 @@
         const planner = typeof module === 'object' && module.exports ? require('./sync-restore.js') : globalThis.AndroidSyncRestore;
         const plan = await planner.plan({...op, replace, core, model:Model, session, runtime, now:now()});
         log('planned', {tabs:plan.count, folders:plan.session.folders.length, treeIcons:plan.icons, first:Boolean(plan.first)});
-        const old = replace ? eligible((await observe()).tabs).sort((a,b) => a.id-b.id) : [];
-        if (replace) log('old-tabs', {tabs:old.length, loading:old.filter(t => t.loading).length,
-          noUrl:old.filter(t => !t.url).length, bindings:runtime.bindings.length});
-        const observed = new Set(old.map(t => t.id));
-        const bound = new Map(runtime.bindings);
-        const saved = new Map(session.activeTabs.map(t => [t.id, t.url]));
-        if (replace && (observed.size !== old.length || old.some(t => !t.url || t.loading || saved.get(bound.get(t.id)) !== t.url) ||
-            runtime.bindings.some(([id]) => !observed.has(id)))) {
-          const unbound = runtime.bindings.filter(([id]) => !observed.has(id)).length;
-          const mismatched = old.filter(t => t.url && !t.loading && saved.get(bound.get(t.id)) !== t.url).length;
-          log('unstable', {duplicates:old.length - observed.size, loading:old.filter(t => t.loading).length,
-            noUrl:old.filter(t => !t.url).length, urlMismatch:mismatched, bindingsNotOpen:unbound});
-          fail('Vivaldi has not reported a stable inventory of the old tabs. Refresh before replacing.');
-        }
-        const close = old.map(({id, url, windowId}) => ({id, url, windowId}));
+        const close = replace ? await tabsToClose() : [];
         const token = await evidenceToken([session.revision,runtime.scope,op.mode,op.device.sourceId,op.windowId,
           op.treeId,op.device.windows,close]);
         if (op.type === 'preview') {
@@ -1047,6 +1113,7 @@
         }
         const nextRuntime = replace ? {...Runtime.empty(), scope:runtime.scope, preventInitialAdoption:true,
           restoreClose:close, syncedOrder:plan.mixed} : {...runtime, syncedOrder:plan.mixed};
+        if (replace) await saveBefore('replace', session);
         await commit(() => ({session:plan.session, runtime:nextRuntime, keepRollback:replace}));
         log('saved', {tabs:plan.count, closing:close.length});
         if (plan.first) {

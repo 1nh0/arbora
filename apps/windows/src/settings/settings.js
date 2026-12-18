@@ -178,6 +178,10 @@ function setupPreferences() {
 function setupLiveControls() {
   const setTrees = setupTreeAppearance(showError);
   const fontDefault = document.querySelector('#tree-name-bold-default');
+  const italicDefault = document.querySelector('#tree-name-italic-default');
+  italicDefault.addEventListener('change', async () => {
+    await save(() => requestLiveState('set-tree-name-default', {italic: italicDefault.checked}));
+  });
   fontDefault.addEventListener('change', async () => {
     await save(() => requestLiveState('set-tree-name-default', {bold: fontDefault.checked}));
     await refresh();
@@ -193,6 +197,8 @@ function setupLiveControls() {
       setTrees(state.windows);
       fontDefault.checked = state.treeNameBoldDefault;
       fontDefault.disabled = false;
+      italicDefault.checked = state.treeNameItalicDefault;
+      italicDefault.disabled = false;
       count.value = state.closedCount + ' tracked closed tabs';
       clear.disabled = false;
     } catch {

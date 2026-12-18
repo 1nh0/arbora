@@ -17,7 +17,7 @@ import { viewTitles } from '../shared/tab-views.js';
 //   windowCounts:  Map of window id to total tabs when search only shows matching rows (CS3)
 //   highlight(node): words to highlight in the row's title, or nothing (SB3)
 //   filtered:      `windows` come from a search: show their Trees as given (no Default Tree hiding)
-export function presentLiveState({ windows, closed, viewExpanded, treeNameBoldDefault }, icons, context = {}) {
+export function presentLiveState({ windows, closed, viewExpanded, treeNameBoldDefault, treeNameItalicDefault }, icons, context = {}) {
   const { currentWindow, focusedWindow, handlers, action, filtered, highlight } = context;
   const windowNames = context.windowNames ?? windowTitles(windows);
 
@@ -35,7 +35,8 @@ export function presentLiveState({ windows, closed, viewExpanded, treeNameBoldDe
     return {
       ...node, children, title: node.name, icon, highlight: highlight?.(node),
       ...(node.kind === 'tree' && { nameFontWeight: node.nameFontWeight === 'bold' ||
-        ((node.nameFontWeight ?? 'default') === 'default' && treeNameBoldDefault) ? 'bold' : 'normal' }),
+        ((node.nameFontWeight ?? 'default') === 'default' && treeNameBoldDefault) ? 'bold' : 'normal',
+      nameSlant: node.nameFontStyle === 'italic' || ((node.nameFontStyle ?? 'default') === 'default' && treeNameItalicDefault) ? 'italic' : 'normal' }),
       total, count: node.kind === 'folder' && node.expanded ? own : total,
       activeAncestor: children.some((child) => child.active || child.activeAncestor),
       ...(live && handlers?.(node)),

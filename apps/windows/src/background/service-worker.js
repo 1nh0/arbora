@@ -199,7 +199,7 @@ async function handleRequest(message) {
   switch (message.type) {
     case 'settings-state': {
       // The same windows, in the same order, as the panel shows (MW3): only windows that are open now.
-      const { windows, closed, treeNameBoldDefault } = await reciprocity.snapshot();
+      const { windows, closed, treeNameBoldDefault, treeNameItalicDefault } = await reciprocity.snapshot();
       const titles = windowTitles(windows);
       return {
         windows: windows.map(({ id, trees }) => ({
@@ -207,6 +207,7 @@ async function handleRequest(message) {
           trees: trees.map(({ id, name, iconId, color }) => ({ id, name, iconId, color })),
         })),
         treeNameBoldDefault: treeNameBoldDefault ?? false,
+        treeNameItalicDefault: treeNameItalicDefault ?? false,
         closedCount: countClosedTabs(closed.groups),
       };
     }
@@ -223,8 +224,11 @@ async function handleRequest(message) {
       return reciprocity.setFolderIcon(id, mode, iconId, nativeWindowId);
     }
     case 'set-tree-name-default':
-      if (typeof message.bold !== 'boolean') throw new TypeError('Invalid Tree name default.');
-      await reciprocity.edit(draft => { draft.treeNameBoldDefault = message.bold; });
+      if (typeof message.bold !== 'boolean' && typeof message.italic !== 'boolean') throw new TypeError('Invalid Tree name default.');
+      await reciprocity.edit(draft => {
+        if (typeof message.bold === 'boolean') draft.treeNameBoldDefault = message.bold;
+        if (typeof message.italic === 'boolean') draft.treeNameItalicDefault = message.italic;
+      });
       return;
     case 'set-tree-appearance': {
       const { id, iconId, color } = message;

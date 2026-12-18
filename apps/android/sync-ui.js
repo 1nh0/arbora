@@ -1,9 +1,9 @@
 /* Arbora for Android sync UI, in two places:
- *  - Settings › Sync: picks the sync folder (the picker only works in this page, after a tap), shows
- *    sync status, the phone name, what this phone syncs (native stacks or my trees) and Disconnect.
- *  - Synced tabs (the ☁ button): other devices' tabs, read-only, as a tree laid out like My Trees:
- *    device › window (only when it has more than one) › Trees › folders › tabs. Collapsed state is
- *    remembered. Tapping a tab opens it here; nothing on the other device changes.
+ *  - Settings › Sync: picks the sync folder (the picker needs a tap in this page), shows the connection,
+ *    the phone name, what this phone syncs (native stacks or my trees) and Disconnect.
+ *  - Synced tabs: other devices' tabs, read-only, laid out like the Trees: device › window (only when it
+ *    has more than one) › Trees › folders › tabs. What is open is remembered. Opening a tab here changes
+ *    nothing on the other device.
  * Text from other devices is only ever set with textContent. */
 'use strict';
 (() => {
@@ -17,19 +17,60 @@
   let collapsed = null; // Set of explicitly expanded keys; no preference means collapsed
   let lastView = null;
   const Location = globalThis.ArboraSyncLocation;
-  const manualResult = document.createElement('p');
-  manualResult.id = 'syncManualResult'; manualResult.className = 'muted';
-  manualResult.setAttribute('role', 'status');
-  $('syncRefresh').after(manualResult);
+  const UI = globalThis.ArboraUI;
+  // Vivaldi closes the pop-up when it shows its Allow message or the folder picker, and then doesn't keep the answer.
+  // So the pop-up opens a small page that asks (access.html), and only from Fix or Choose folder, never another tap.
+  const popup = Boolean(globalThis.ArboraPopup?.popup);
+  // Vivaldi takes folder access away about 5 s after the last Arbora tab closes, and the pop-up isn't a tab. So the
+  // small page stays open, first in the tab bar, for as long as sync is connected.
+  const accessBase = chrome.runtime.getURL?.('access.html');
+  const isAccessPage = tab => String(tab.url || tab.pendingUrl || '').startsWith(accessBase);
+  // Vivaldi ignores the place and puts the tab last (phone log 2026-12-17), so a new page also moves itself (&new=1).
+  async function createAccessPage(address, active) {
+    const url = address + '&new=1';
+    let tab;
+    try { tab = await chrome.tabs.create({url, active, index: 0}); }
+    catch (failure) {
+      globalThis.ArboraDebug?.log('access-page-first-place-failed', {error: failure});
+      tab = await chrome.tabs.create({url, active});
+    }
+    globalThis.ArboraDebug?.log('access-page-created', {active, index: tab?.index ?? null});
+  }
+  // Full has access now: open the small page in the background, so closing Full doesn't lose it.
+  let keeping = null;
+  const keepAccessPage = () => keeping ??= (async () => {
+    try {
+      if (!(await chrome.tabs.query({})).some(isAccessPage)) await createAccessPage(accessBase + '?do=keep', false);
+    } catch (failure) { globalThis.ArboraDebug?.log('access-page-keep-failed', {error: failure}); }
+    keeping = null;
+  })();
+  async function closeAccessPage() {
+    try { for (const tab of (await chrome.tabs.query({})).filter(isAccessPage)) await chrome.tabs.remove(tab.id); }
+    catch (failure) { globalThis.ArboraDebug?.log('access-page-close-failed', {error: failure}); }
+  }
+  async function openAccessPage(what) {
+    globalThis.ArboraDebug?.log('access-page-open', {what});
+    try {
+      const open = (await chrome.tabs.query({})).find(isAccessPage);
+      const [active] = await chrome.tabs.query({active: true, currentWindow: true});
+      const url = accessBase + '?do=' + what + (active && !isAccessPage(active) ? '&back=' + active.id : '');
+      if (open) await chrome.tabs.update(open.id, {url, active: true});
+      else await createAccessPage(url, true);
+      window.close();
+    } catch (failure) {
+      globalThis.ArboraDebug?.log('access-page-open-failed', {error: failure});
+      const text = 'Arbora couldn’t open the page that asks for the folder. Tap Full and try there.';
+      error(text);
+      const message = $('syncLostNotice')?.querySelector('span');
+      if (message) message.textContent = text;
+    }
+  }
   let started = false;
   let pending = null; // {id, needs}: a folder was chosen and Arbora needs a passphrase
   let poll;
   let busy = false;
   let pagePermissionSeen = null; // the folder permission the page last saw (debug watcher and re-ask)
   let lossPending = false, lossEpoch = 0, lossTime = 0, recoveredThrough = 0, lastLoss = null, lastStatusView = null;
-  // One notice is accessible on Trees, Settings (including Diagnostics) and Synced tabs.
-  const lostNotice = $('syncLostNotice');
-  if (lostNotice) document.querySelector('.topbar')?.after(lostNotice);
 
   const send = (action, extra = {}) => new Promise((resolve, reject) => {
     try {
@@ -66,30 +107,23 @@
 
   const ago = iso => {
     const ms = Date.now() - Date.parse(iso);
-    if (!Number.isFinite(ms)) return 'unknown time';
+    if (!Number.isFinite(ms)) return 'at an unknown time';
+    const some = (n, unit) => n + ' ' + unit + (n === 1 ? '' : 's') + ' ago';
     const minutes = Math.max(0, Math.round(ms / 60000));
     if (minutes < 1) return 'just now';
-    if (minutes < 60) return minutes + ' min ago';
+    if (minutes < 60) return some(minutes, 'minute');
     const hours = Math.round(minutes / 60);
-    return hours < 48 ? hours + ' h ago' : Math.round(hours / 24) + ' days ago';
+    if (hours < 24) return some(hours, 'hour');
+    return hours < 48 ? 'yesterday' : some(Math.round(hours / 24), 'day');
   };
 
-  function openUrl(url) {
-    let parsed;
-    try { parsed = new URL(url); } catch { return; }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
-    void chrome.tabs.create({url: parsed.href, active: false});
-  }
-
-  async function openMany(urls, label) {
-    const list = urls.filter(url => /^https?:/i.test(url));
-    if (!list.length) return;
-    const count = list.length;
-    const noun = count === 1 ? 'tab' : 'tabs';
-    if (await ManagerTreeUI.needsTabConfirmation(count) &&
-        !await ManagerTreeUI.confirmOpen(`Open ${count} ${noun} from ${label} on this phone?`, count)) return;
-    for (const url of list) openUrl(url);
-  }
+  /** Opens a tab, folder, Tree, window or device with its structure (see open-parts.js). */
+  const openHere = ({title, count, kind, selection}) => globalThis.ArboraTree.openFrom({title, count, asksPlace: kind === 'folder', back: 'sync', stay: kind === 'tab',
+    apply: async folderId => {
+      const iconPngs = kind === 'tab' ? {} : await iconPngsFor(selection);
+      await sendAwake('STATUS'); // wakes the worker; the open itself is sent only once, so nothing is added twice
+      return send('RESTORE', {...selection, type: 'open', folderId, iconPngs});
+    }});
 
   const element = (tag, className, content) => {
     const node = document.createElement(tag);
@@ -127,163 +161,61 @@
     if (lastView) renderDevices(lastView);
   }
 
-  function faviconUrl(pageUrl) {
-    try {
-      if (typeof pageUrl !== 'string' || !/^https?:/i.test(pageUrl)) return null;
-      const url = new URL(chrome.runtime.getURL('/_favicon/'));
-      url.searchParams.set('pageUrl', pageUrl);
-      url.searchParams.set('size', '32');
-      return url.toString();
-    } catch { return null; }
-  }
-
-  // One tree row, built like manager-tree-ui.js row(): twist, icon, label, count, optional action.
-  function row({title, sub = '', icon = '▫', iconSrc = null, favicon = null, syncedFavicon = null, depth = 0, open = null, count = null, section = false,
-    cls = '', label = title, onActivate = null, onToggle = null, action = null, color = null, fontWeight = null}) {
-    const r = element('div', 'tree-row' + (section ? ' section' : '') + (cls ? ' ' + cls : ''));
-    r.style.setProperty('--depth', String(Math.min(depth, 12)));
-    r.setAttribute('role', 'treeitem');
-    if (open !== null) r.setAttribute('aria-expanded', String(open));
-    const twist = element('button', 'twist');
-    twist.type = 'button';
-    twist.disabled = open === null;
-    twist.setAttribute('aria-label', open === true ? 'Collapse ' + title : open === false ? 'Expand ' + title : 'Not expandable');
-    if (open !== null) twist.setAttribute('aria-expanded', String(open));
-    twist.addEventListener('click', event => { event.stopPropagation(); onToggle?.(); });
-    const ico = element('span', 'node-icon');
-    const fallback = element('span', 'icon-fallback', icon);
-    const localFavicon = faviconUrl(favicon);
-    const src = iconSrc || syncedFavicon || localFavicon;
-    if (src) {
-      const img = element('img', iconSrc ? 'tree-icon-img' : 'site-favicon');
-      img.alt = '';
-      img.addEventListener('error', () => {
-        if (syncedFavicon && localFavicon && img.src === syncedFavicon) img.src = localFavicon;
-        else { img.remove(); ico.append(fallback); }
-      });
-      img.src = src;
-      ico.append(img);
-    } else ico.append(fallback);
-    const text = element('button', 'node-text');
-    text.type = 'button';
-    text.setAttribute('aria-label', label);
-    const line = element('span', 'line', title);
-    if (color) line.style.color = color;
-    if (fontWeight) line.style.fontWeight = fontWeight;
-    text.append(line);
-    if (sub) text.append(element('span', 'sub', sub));
-    if (onActivate) text.addEventListener('click', onActivate);
-    r.append(twist, ico, text);
-    if (count !== null) r.append(element('span', 'pill', String(count)));
-    if (action) r.append(action);
-    return r;
-  }
-
-  // "Open all" stays available on devices, windows, Trees and folders (as before), as a small ↗ button.
-  function openAllButton(urls, label) {
-    const button = element('button', 'more sync-open-all', '↗');
-    button.type = 'button';
-    button.title = `Open all ${urls.length} tabs in Vivaldi`;
-    button.setAttribute('aria-label', `Open all ${urls.length} tabs from ${label}`);
-    button.disabled = !urls.length;
-    button.addEventListener('click', event => { event.stopPropagation(); openMany(urls, label); });
-    return button;
-  }
-
   let restoring = false;
-
+  const notify = message => { text('restoreStatus', message); show('restoreNotice', Boolean(message)); };
   function reportRestore(result) {
     $('restoreRetry').hidden = !result.remaining;
     const parts = [];
-    if (result.saved) parts.push('Session restored to My Trees.');
-    if (result.skipped) parts.push(result.skipped + (result.skipped === 1 ? ' page was' : ' pages were') + ' already in My Trees and ' + (result.skipped === 1 ? 'was' : 'were') + ' skipped.');
-    if (result.openFailed) parts.push('The selected page could not be activated. Review it in My Trees.');
+    if (result.saved) parts.push('Restored to your Trees.');
+    if (result.skipped) parts.push(result.skipped + (result.skipped === 1 ? ' page was' : ' pages were') + ' already there and ' + (result.skipped === 1 ? 'was' : 'were') + ' skipped.');
+    if (result.openFailed) parts.push('The selected page could not be shown. Find it in your Trees.');
     if (result.review) parts.push('Vivaldi restarted. Review up to ' + result.review + ' previously unclosed tab(s) in its tab switcher.');
-    if (result.remaining) parts.push(result.remaining + ' old tab(s) still need closing.');
-    text('restoreStatus', parts.join(' ') || 'Old tabs closed.');
+    if (result.remaining) parts.push(result.remaining + (result.remaining === 1 ? ' old tab still needs' : ' old tabs still need') + ' closing.');
+    notify(parts.join(' ') || 'Old tabs closed.');
   }
 
-  function restore(selection, label) {
+  async function restore(selection, label, mode) {
     if (restoring) return;
-    const dialog = $('syncRestoreDialog'), mode = $('restoreMode');
-    const accept = $('restoreApply'), cancel = $('restoreCancel');
-    let preview = null, working = false, iconPngs = null;
-    function feedback(message) { text('restoreFeedback', message); }
-    function reset() {
-      preview = null;
-      accept.textContent = mode.value === 'replace' ? 'Replace' : 'Restore';
-      feedback('');
-    }
-    async function submit() {
-      if (working) return;
-      working = true;
-      mode.disabled = accept.disabled = cancel.disabled = true;
-      const request = {...selection, mode:mode.value};
-      try {
-        request.iconPngs = iconPngs ??= await iconPngsFor(selection);
-        if (!preview) {
-          feedback('Checking the saved Trees and this phone’s open tabs…');
-          globalThis.ArboraDebug?.log('restore-dialog-preview', {mode:request.mode});
-          preview = await sendAwake('RESTORE', {...request, type:'preview'});
-          globalThis.ArboraDebug?.log('restore-dialog-preview-ok', {tabs:preview.count, closing:preview.closing});
-          const affected = preview.count + (request.mode === 'replace' ? preview.closing : 0);
-          if (await ManagerTreeUI.needsTabConfirmation(affected)) {
-            feedback(request.mode === 'replace'
-              ? 'Close ' + preview.closing + ' current Vivaldi tabs and restore ' + preview.count + ' saved tabs on demand?'
-              : 'Restore ' + preview.count + ' saved tabs from “' + label + '”?');
-            accept.textContent = (request.mode === 'replace' ? 'Replace ' : 'Restore ') + affected +
-              (affected === 1 ? ' Tab' : ' Tabs');
-            return;
-          }
-        }
-        feedback('Restoring the selected Trees…');
-        globalThis.ArboraDebug?.log('restore-dialog-apply', {mode:request.mode});
-        // No automatic retry here: the first apply may have run even though its reply was lost, and a
-        // retry would then fail its token check and show an error after a restore that worked.
-        const applied = await send('RESTORE', {...request, type:'apply', token:preview.token}).catch(failure => {
-          if (!failure.notReady) throw failure;
-          const reason = failure.message.slice('Sync is not ready. Try again in a moment.'.length).trim();
-          throw new Error('Arbora didn’t hear back from the restore, so it may have finished. Check My Trees before restoring again.' +
-            (reason ? ' ' + reason : ''));
-        });
-        globalThis.ArboraDebug?.log('restore-dialog-apply-ok', applied);
-        reportRestore(applied);
-        dialog.close();
-      } catch (error) {
-        globalThis.ArboraDebug?.log('restore-failed', {mode: request.mode, step: preview ? 'apply' : 'preview', error});
-        reset();
-        feedback(error.message || 'Restore failed. Try again.');
-      } finally {
-        working = false;
-        mode.disabled = accept.disabled = cancel.disabled = false;
-      }
-    }
-    function preventBusyCancel(event) { if (working) event.preventDefault(); }
+    if (globalThis.ArboraTree?.opening) { notify('Arbora is still opening tabs. Wait until it finishes, or stop it in your Trees.'); return; }
     restoring = true;
-    text('restoreSource', label);
-    mode.value = 'add';
-    reset();
-    accept.onclick = submit;
-    cancel.onclick = () => dialog.close();
-    mode.onchange = reset;
-    dialog.addEventListener('cancel', preventBusyCancel);
-    dialog.addEventListener('close', () => {
-      restoring = false;
-      dialog.removeEventListener('cancel', preventBusyCancel);
-      accept.onclick = cancel.onclick = mode.onchange = null;
-    }, {once:true});
-    dialog.showModal();
+    $('restoreRetry').hidden = true;
+    let preview = null;
+    try {
+      notify('Checking the saved Trees and the tabs open on this phone…');
+      const request = {...selection, mode, iconPngs: await iconPngsFor(selection)};
+      globalThis.ArboraDebug?.log('restore-dialog-preview', {mode});
+      preview = await sendAwake('RESTORE', {...request, type:'preview'});
+      globalThis.ArboraDebug?.log('restore-dialog-preview-ok', {tabs:preview.count, closing:preview.closing});
+      // Replacing closes tabs and changes every Tree, so it always asks.
+      const agreed = mode === 'replace'
+        ? await UI.confirm({title: 'Replace all my tabs?', accept: 'Replace', icon: 'refresh', danger: true,
+          text: 'This closes the ' + (preview.closing === 1 ? '1 tab' : preview.closing + ' tabs') + ' open on this phone and replaces your Trees with “' + label + '”. Arbora saves your session first.'})
+        : !await ManagerTreeUI.needsTabConfirmation(preview.count) ||
+          await UI.confirm({title: 'Add ' + preview.count + (preview.count === 1 ? ' tab?' : ' tabs?'), accept: 'Add', icon: 'plus', text: 'From “' + label + '”. They open when you tap them.'});
+      if (!agreed) { notify(''); return; }
+      notify('Restoring…');
+      globalThis.ArboraDebug?.log('restore-dialog-apply', {mode});
+      // No automatic retry here: the first apply may have run even though its reply was lost, and a
+      // retry would then fail its token check and show an error after a restore that worked.
+      const applied = await send('RESTORE', {...request, type:'apply', token:preview.token}).catch(failure => {
+        if (!failure.notReady) throw failure;
+        const reason = failure.message.slice('Sync is not ready. Try again in a moment.'.length).trim();
+        throw new Error('Arbora didn’t hear back from the restore, so it may have finished. Check your Trees before restoring again.' +
+          (reason ? ' ' + reason : ''));
+      });
+      globalThis.ArboraDebug?.log('restore-dialog-apply-ok', applied);
+      reportRestore(applied);
+    } catch (error) {
+      globalThis.ArboraDebug?.log('restore-failed', {mode, step: preview ? 'apply' : 'preview', error});
+      notify(String(error.message || 'Restore failed. Try again.').replace(/^Manager: /, ''));
+    } finally { restoring = false; }
   }
-
-  function actions(urls, label, selection) {
-    const group = element('span', 'sync-actions');
-    const button = element('button', '', 'Restore');
-    button.type = 'button';
-    button.setAttribute('aria-label', 'Restore ' + label + ' to My Trees');
-    button.addEventListener('click', () => void restore(selection, label));
-    group.append(button, openAllButton(urls, label));
-    return group;
-  }
+  // 17: each choice says what it does. Add keeps the tabs that are open; Replace closes them (it was Restore,
+  // whose "Add" skipped pages already open: 15). A folder only adds, after asking where.
+  const nodeMenu = (title, urls, kind, selection) => () => UI.sheet({title, columns: 2, items: kind === 'folder'
+    ? [{label: 'Add to a Tree…', icon: 'go', note: 'Asks where to put it.', run: () => void openHere({title, count: urls.length, kind, selection})}]
+    : [{label: 'Add to my Trees', icon: 'plus', note: 'Your tabs stay open. Pages already open move into it.', run: () => void openHere({title, count: urls.length, kind, selection})},
+      {label: 'Replace all my tabs', icon: 'refresh', danger: true, note: 'Closes every tab on this phone and opens this instead.', run: () => void restore(selection, title, 'replace')}]});
 
   const folderIconSettings = {};
   const folderIconKeys = ['arboraCustomFolderIcons', 'arboraFolderFavicons'];
@@ -299,16 +231,21 @@
     const enabled = node.kind === 'tree' || (node.kind === 'folder' && folderIconSettings[key]);
     const entry = enabled && node.iconId
       ? lastView?.devices?.find(device => device.filename === selection.filename)?.icons?.[node.iconId] : null;
-    const color = node.kind === 'tree' && /^#[\da-f]{6}$/i.test(node.color || '') ? node.color : null;
+    const style = {symbol: node.kind === 'tree' ? 'tree' : 'folder', italic: false};
+    style.color = node.kind === 'tree' && /^#[\da-f]{6}$/i.test(node.color || '') ? node.color : null;
     const device = lastView?.devices?.find(d => d.filename === selection.filename);
+    if (node.kind === 'tree') style.italic = (node.nameFontStyle ?? 'default') === 'default' ? device?.treeNameItalicDefault === true : node.nameFontStyle === 'italic';
     const weight = node.nameFontWeight ?? 'default';
-    const fontWeight = node.kind === 'tree' && (weight !== 'default' || typeof device?.treeNameBoldDefault === 'boolean')
-      ? weight === 'bold' || (weight === 'default' && device.treeNameBoldDefault) ? '700' : '400' : null;
-    if (entry?.emoji) return {icon: entry.emoji, color, fontWeight};
-    if (entry?.mime && entry.data) return {icon: '📁', iconSrc: 'data:' + entry.mime + ';base64,' + entry.data, color, fontWeight};
-    return {icon: '📁', color, fontWeight};
+    style.bold = node.kind === 'tree' ? weight === 'bold' || (weight === 'default' && device?.treeNameBoldDefault === true) : null;
+    if (entry?.emoji) style.emoji = entry.emoji;
+    if (entry?.mime && entry.data) style.images = ['data:' + entry.mime + ';base64,' + entry.data];
+    return style;
   }
 
+  function findNode(list, id) {
+    for (const node of list || []) { const found = node.id === id ? node : findNode(node.children, id); if (found) return found; }
+    return null;
+  }
   // Restore: image icons become small PNGs here (the worker can't draw SVG), so Android can keep them.
   async function iconPngsFor(selection) {
     const device = lastView?.devices?.find(d => d.filename === selection.filename);
@@ -323,7 +260,8 @@
       if (selection.windowId != null && window.id !== selection.windowId) continue;
       for (const tree of window.trees || []) {
         if (selection.treeId != null && tree.id !== selection.treeId) continue;
-        collect(tree);
+        const part = selection.nodeId != null ? findNode([tree], selection.nodeId) : tree;
+        if (part) collect(part);
       }
     }
     for (const iconId of wanted) {
@@ -349,29 +287,44 @@
     return result;
   }
 
+  // Tabs follow Settings › Behavior › Single tap: a tap opens the tab, or selects it and the next tap opens it.
+  const TAP_KEY = 'arboraAndroidSingleTapAction';
+  let tapSelects = false, picked = null;
+  chrome.storage.local.get(TAP_KEY).then(values => { tapSelects = values[TAP_KEY] === 'select'; }).catch(() => {});
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area === 'local' && changes[TAP_KEY]) { tapSelects = changes[TAP_KEY].newValue === 'select'; picked = null; }
+  });
+  const redraw = () => { if (lastView) renderDevices(lastView); };
+  const line = (value, depth = 0) => { const p = element('p', 'hint', value); p.style.setProperty('--depth', String(depth)); return p; };
+
   function renderNodes(children, container, depth, prefix, selection, tabFavicons) {
     for (const child of children || []) {
+      const key = prefix + child.id;
       if (child.kind === 'tab') {
         const title = child.customName || child.title || child.url || 'Untitled';
         const icon = tabFavicons?.[child.faviconId];
-        const r = row({title, favicon: child.url, syncedFavicon: icon ? 'data:image/png;base64,' + icon : null,
-          depth, cls: 'sync-tab-row', label: title.slice(0, 80),
-          onActivate: () => void openMany([child.url], child.title || 'synced tabs')});
+        const open = () => void openHere({title, count: 1, kind: 'tab', selection: {...selection, nodeId: child.id}});
+        const r = UI.row({title, depth, images: [icon ? 'data:image/png;base64,' + icon : null, UI.faviconUrl(child.url)], label: title.slice(0, 80),
+          cls: 'tab' + (picked === key ? ' picked' : ''), menuLabel: 'Actions for tab ' + title.slice(0, 60),
+          menu: () => UI.sheet({title, columns: 2, items: [{label: 'Open in Dynamic', icon: 'go', run: open}, {label: 'Copy URL', icon: 'copy', disabled: !child.url, run: () => {
+            void navigator.clipboard.writeText(child.url).then(() => notify('URL copied.'), () => notify('Clipboard is not available here.'));
+          }}]}),
+          onTap: () => {
+            if (tapSelects && picked !== key) { picked = key; redraw(); return; }
+            if (picked) { picked = null; redraw(); }
+            open();
+          }});
         r.title = child.url ? child.url.slice(0, 200) : '';
         container.append(r);
       } else if (child.kind === 'folder' || child.kind === 'tree') {
-        const key = prefix + child.id;
-        const open = isOpen(key);
-        const name = child.kind === 'tree' && child.isDefault ? 'Dynamic' : (child.name || 'Untitled');
+        const open = isOpen(key), isTree = child.kind === 'tree';
+        const name = isTree && child.isDefault ? 'Dynamic' : (child.name || 'Untitled');
         const urls = tabUrls(child.children);
-        const box = element('div', 'manager-folder');
-        box.append(row({title: name, ...treeIcon(selection, child), depth, open, count: urls.length, cls: 'manager-folder-head',
-          onActivate: () => toggle(key), onToggle: () => toggle(key), action: child.kind === 'tree' ? actions(urls, name, {...selection, treeId:child.id}) : openAllButton(urls, name)}));
-        if (open) {
-          if (!child.children?.length) box.append(element('p', 'hint', child.kind === 'tree' && child.isDefault ? 'Dynamic is empty.' : 'Empty folder'));
-          renderNodes(child.children, box, depth + 1, prefix, selection, tabFavicons);
-        }
-        container.append(box);
+        container.append(UI.row({title: name, ...treeIcon(selection, child), depth, open, count: urls.length, cls: 'holder',
+          onTap: () => toggle(key), menu: nodeMenu(name, urls, child.kind, {...selection, nodeId:child.id, ...(isTree && {treeId:child.id})})}));
+        if (!open) continue;
+        if (!child.children?.length) container.append(line('Empty', depth + 1));
+        renderNodes(child.children, container, depth + 1, prefix, selection, tabFavicons);
       }
     }
   }
@@ -379,63 +332,49 @@
   function renderDevices(view) {
     lastView = view;
     const root = $('syncDevices');
+    const scroll = root.scrollTop;
     root.replaceChildren();
-    const status = $('syncedStatus');
-    status.textContent = '';
+    $('syncedRefresh').classList.toggle('hidden', !view.connected);
+    text('syncedStatus', view.connected && view.lastCheck ? 'Last check ' + ago(new Date(view.lastCheck).toISOString()) : '');
     if (!view.connected) {
-      root.append(element('p', 'hint', 'Connect a sync folder to see tabs from your other devices.'));
-      const go = element('button', 'secondary', 'Open Sync settings');
+      const box = element('div', 'not-connected'), go = element('button', 'wide-button', 'Open Sync settings');
       go.type = 'button';
       go.addEventListener('click', () => globalThis.ArboraSettingsTab?.('sync'));
-      root.append(go);
+      box.append(element('p', '', 'Connect a sync folder to see tabs from your other devices.'), go);
+      root.append(box);
       return;
     }
-    const parts = [];
-    if (view.lastCheck) parts.push('Last check ' + ago(new Date(view.lastCheck).toISOString()) + '.');
-    if (view.unavailable) parts.push('The sync folder isn’t reachable. Tap Choose sync folder again in Settings › Sync.');
-    status.textContent = parts.join(' ');
-    if (!view.devices?.length) { root.append(element('p', 'hint', 'No other devices yet.')); return; }
+    if (!view.devices?.length) { root.append(line('No other devices yet.')); return; }
     for (const device of view.devices) {
       const title = (device.name || 'Another device') + (device.disambiguator ? ` (${device.disambiguator.slice(0, 8)})` : '');
-      const key = 'd:' + device.filename;
-      const box = element('div', 'manager-folder sync-device');
       if (device.reason || device.passphraseNeeded) {
-        box.append(row({title, icon: '⚠', section: true}));
-        box.append(element('p', 'hint', device.reason || 'Enter the passphrase to read this device.'));
-        root.append(box);
+        root.append(UI.row({title, symbol: 'warn', cls: 'device', note: device.reason || 'Enter the passphrase to read this device.'}));
         continue;
       }
+      const key = 'd:' + device.filename, open = isOpen(key);
       const windows = (device.windows || []).slice().sort((a, b) => a.order - b.order);
       const urls = windows.flatMap(window => (window.trees || []).flatMap(tree => tabUrls(tree.children)));
-      const open = isOpen(key);
-      box.append(row({title, sub: `${device.platform || 'device'} · updated ${ago(device.updated)}`,
-        icon: device.platform === 'android' ? '📱' : '🖥', section: true, open, count: urls.length,
-        onActivate: () => toggle(key), onToggle: () => toggle(key), action: actions(urls, title, {filename:device.filename})}));
-      if (open) {
-        if (!windows.length) box.append(element('p', 'hint', 'No open tabs.'));
-        const several = windows.length > 1;
-        windows.forEach((window, index) => {
-          const prefix = device.filename + '|';
-          if (!several) { for (const tree of window.trees || []) renderNodes([tree], box, 1, prefix, {filename:device.filename, windowId:window.id}, device.tabFavicons); return; }
-          const windowKey = prefix + 'w:' + window.id;
-          const windowUrls = (window.trees || []).flatMap(tree => tabUrls(tree.children));
-          const name = window.name || `Window ${index + 1}`;
-          const windowBox = element('div', 'manager-folder sync-window');
-          const windowOpen = isOpen(windowKey);
-          windowBox.append(row({title: name, icon: '🗔', depth: 1, open: windowOpen, count: windowUrls.length,
-            cls: 'manager-folder-head sync-window-head', onActivate: () => toggle(windowKey), onToggle: () => toggle(windowKey),
-            action: actions(windowUrls, title + ' · ' + name, {filename:device.filename, windowId:window.id})}));
-          if (windowOpen) for (const tree of window.trees || []) renderNodes([tree], windowBox, 2, prefix, {filename:device.filename, windowId:window.id}, device.tabFavicons);
-          box.append(windowBox);
-        });
-      }
-      root.append(box);
+      const platform = {android: 'Android', windows: 'Windows'}[device.platform] || 'Device';
+      root.append(UI.row({title, note: `${platform} · updated ${ago(device.updated)}`, symbol: device.platform === 'android' ? 'phone' : 'screen', cls: 'device',
+        open, count: urls.length, onTap: () => toggle(key), menu: nodeMenu(title, urls, 'device', {filename:device.filename})}));
+      if (!open) continue;
+      if (!windows.length) root.append(line('No open tabs.', 1));
+      windows.forEach((window, index) => {
+        const prefix = device.filename + '|', selection = {filename:device.filename, windowId:window.id};
+        if (windows.length === 1) { renderNodes(window.trees, root, 1, prefix, selection, device.tabFavicons); return; }
+        const windowKey = prefix + 'w:' + window.id, windowOpen = isOpen(windowKey);
+        const windowUrls = (window.trees || []).flatMap(tree => tabUrls(tree.children));
+        const name = window.name || `Window ${index + 1}`;
+        root.append(UI.row({title: name, symbol: 'window', depth: 1, open: windowOpen, count: windowUrls.length,
+          onTap: () => toggle(windowKey), menu: nodeMenu(name, windowUrls, 'window', selection)}));
+        if (windowOpen) renderNodes(window.trees, root, 2, prefix, selection, device.tabFavicons);
+      });
     }
+    root.scrollTop = scroll;
   }
 
   function renderSource(view) {
-    const source = view.source === 'trees' ? 'trees' : 'stacks';
-    for (const input of document.querySelectorAll('input[name="syncSource"]')) input.checked = input.value === source;
+    $('syncSource').value = view.source === 'trees' ? 'trees' : 'stacks';
   }
 
   async function setSource(source) {
@@ -471,6 +410,7 @@
     const showIt = lost && dismissed !== key;
     if (lost !== Boolean(box.dataset.lost === 'true')) globalThis.ArboraDebug?.log(lost ? 'sync-lost-shown' : 'sync-lost-cleared', {dismissed: lost && !showIt});
     box.dataset.lost = String(lost);
+    show('syncLive', Boolean(view.connected && !lost));
     if (!lost) { resetFix(); if (regrantState === 'refused') regrantState = 'idle'; }
     box.dataset.key = key;
     box.classList.toggle('hidden', !showIt);
@@ -506,18 +446,19 @@
     show('syncConnect', !connected && !pending);
     show('syncPassphraseForm', Boolean(pending) || Boolean(connected && view.reset));
     show('syncConnected', connected);
+    show('syncActions', connected);
+    show('syncLive', Boolean(connected && !view.unavailable));
+    if (!connected) text('syncDetails', '');
     show('syncReconnect', Boolean(connected && view.unavailable));
-    text('syncNotice', Location?.folderNotice);
-    $('syncDeviceName').value ||= view.device.deviceName;
-    $('syncName').value ||= view.device.deviceName;
+    text('syncName', view.device.deviceName);
     if (!Location?.supported()) {
       text('syncWarning', Location?.noFolderSupport);
       show('syncWarning', true);
       $('syncChoose').disabled = true;
     } else show('syncWarning', false);
-    if (!connected) text('syncState', pending ? 'Enter the passphrase for this sync folder.' : 'Not connected. Choose a folder that Syncthing (or similar) syncs.');
+    if (!connected) text('syncState', pending ? 'Enter the passphrase for this sync folder.' : 'Not connected');
     else {
-      const parts = ['Connected.'];
+      const parts = [];
       if (view.lastUpload) parts.push('Last upload ' + ago(new Date(view.lastUpload).toISOString()) + '.');
       if (view.lastCheck) parts.push('Last check ' + ago(new Date(view.lastCheck).toISOString()) + '.');
       if (view.lastRead?.tabs !== undefined) parts.push(view.lastRead.source === 'trees'
@@ -591,6 +532,7 @@
     catch (failure) { result.worker = 'no-reply'; globalThis.ArboraDebug?.log('folder-regrant-probe-failed', {trigger, error: failure}); }
     globalThis.ArboraDebug?.log('folder-regrant-worker', {trigger, worker: result.worker});
     regrantState = result.worker === 'granted' ? 'idle' : 'refused';
+    if (result.worker === 'granted') void keepAccessPage();
     return result;
   }
   // After permission is granted, verify real I/O in the worker before declaring recovery,
@@ -624,7 +566,7 @@
   }
   const accessLost = () => lastStatusView?.connected !== false && (lossPending || $('syncLostNotice')?.dataset.lost === 'true' || ['prompt', 'denied'].includes(pagePermissionSeen));
   async function automaticRecovery(trigger) {
-    if (!accessLost() || regrantState !== 'idle' || fixNeedsPicker || navigator.userActivation?.isActive === false) return;
+    if (popup || !accessLost() || regrantState !== 'idle' || fixNeedsPicker || navigator.userActivation?.isActive === false) return;
     const result = await regrant(trigger);
     if (result.ok && result.worker === 'granted') await afterRegrant(trigger);
     else if (result.error?.name !== 'SecurityError') fixWithPicker(!result.ok ? 'refused: ' + String(result.after ?? result.before) : 'worker still sees ' + String(result.worker));
@@ -661,7 +603,19 @@
       if (await storedDirectory()) onFolderLoss(stored[ACCESS_LOSS]);
     } catch (_) { /* the live signal and normal status/probe checks remain active */ }
   }
-  void loadPendingLoss();
+  // The loss can be over already: access was given back, but the page closed before it could confirm it.
+  // Ask the worker to really use the folder, and drop the message when that works. This never prompts.
+  async function clearOldLoss() {
+    if (!lossPending && !lastStatusView?.unavailable) return;
+    const epoch = lossEpoch;
+    try {
+      if (await pageFolderPermission() !== 'granted' || (await send('PROBE', {reason: 'old-loss'})).permission !== 'granted') return;
+      const view = await send('CHECK', {recovery: true});
+      await recovered(view, epoch);
+      updateLost(view);
+    } catch (failure) { globalThis.ArboraDebug?.log('folder-old-loss-check-failed', {error: failure}); }
+  }
+  void Promise.all([loadPendingLoss(), checkLost()]).then(clearOldLoss);
   // A tap on Refresh now while another check runs isn't dropped: it runs once that check ends.
   let refreshNowWaiting = false, recoveryWaiting = false;
   async function refresh({check = false, source = 'auto'} = {}) {
@@ -682,13 +636,13 @@
       const view = await send(check ? 'CHECK' : 'DEVICES', {manual, recovery});
       if ((recovery || manual) && !view?.unavailable) await recovered(view, epoch);
       updateLost(view);
-      if ((recovery || manual) && view.unavailable && accessLost()) fixWithPicker('folder check failed after regrant');
+      if ((recovery || manual && !popup) && view.unavailable && accessLost()) fixWithPicker('folder check failed after regrant');
       error('');
       await loadCollapsed();
       renderStatus(view);
       renderDevices(view);
       if (source === 'refresh-now') {
-        const outcomes = {written:'Sync complete. Local tabs uploaded.', unchanged:'Sync complete. Local tabs unchanged.', scheduled:'Remote check complete. Local upload scheduled (once-per-minute limit).', unreachable:'Sync folder unavailable. Choose the same folder again.', failed:'Remote check succeeded, but local upload failed. Try Refresh now again.', 'key-pending':'Sync is waiting for encryption access.', 'not-connected':'Choose a sync folder first.'};
+        const outcomes = {written:'Sync complete. Local tabs uploaded.', unchanged:'Sync complete. Local tabs unchanged.', scheduled:'Remote check complete. Local upload scheduled (once-per-minute limit).', unreachable: popup ? 'Sync folder unavailable. Tap Fix.' : 'Sync folder unavailable. Choose the same folder again.', failed:'Remote check succeeded, but local upload failed. Try Refresh now again.', 'key-pending':'Sync is waiting for encryption access.', 'not-connected':'Choose a sync folder first.'};
         if (view.manualUpload && outcomes[view.manualUpload]) text('syncManualResult', outcomes[view.manualUpload]);
       }
       if (source === 'refresh-now') globalThis.ArboraDebug?.log('sync-refresh-now-done', {ms: Date.now() - started, manualUpload: view.manualUpload ?? null,
@@ -710,6 +664,7 @@
   }
 
   async function choose({rethrow = false} = {}) {
+    if (popup) { await openAccessPage('choose'); return; }
     error('');
     let directory;
     try { directory = await Location.chooseDirectory(); } catch (failure) {
@@ -720,11 +675,11 @@
     try {
       const id = crypto.randomUUID();
       await globalThis.ArboraSyncStore.indexedDbStore().stage(id, {directory});
-      const name = ($('syncDeviceName').value || $('syncName').value).trim();
-      if (name) await send('RENAME', {name});
+      const name = $('syncName').textContent;
       const result = await send('CONNECT', {id, values: {}});
       if (result?.needs) { pending = {id, needs: result.needs}; configurePassphrase(result.needs); renderStatus({connected: false, device: {deviceName: name}}); }
       else { pending = null; cachedDirectory = directory; pagePermissionSeen = await Location.pagePermission(directory);
+        void keepAccessPage();
         await refresh({check: true, source:'operation'}); }
     } catch (failure) { error(failure.message); }
   }
@@ -747,6 +702,7 @@
       else {
         const result = await send('CONNECT', {id: pending.id, values: {mode: pending.needs, passphrase, repeat}});
         if (result?.needs) throw new Error('Could not connect. Try again.');
+        void keepAccessPage();
       }
       pending = null;
       $('syncPassphrase').value = '';
@@ -761,7 +717,7 @@
     started = true;
     $('restoreRetry').addEventListener('click', async () => {
       try { reportRestore(await send('RESTORE', {type:'retry'})); }
-      catch (error) { text('restoreStatus', error.message); }
+      catch (error) { notify(error.message); }
     });
     void send('RESTORE', {type:'pending'}).then(result => {
       if (result.remaining || result.review) reportRestore(result);
@@ -770,13 +726,14 @@
     $('syncReconnect').addEventListener('click', () => void reconnect());
     $('syncPassphraseForm').addEventListener('submit', event => void submitPassphrase(event));
     $('syncPassphraseCancel').addEventListener('click', () => { pending = null; show('syncPassphraseForm', false); void refresh(); });
-    $('syncRefresh').addEventListener('click', async () => {
+    for (const id of ['syncRefresh', 'syncedRefresh']) $(id).addEventListener('click', async () => {
+      text('syncedStatus', 'Checking…');
       globalThis.ArboraDebug?.log('sync-refresh-now-tapped', {busy});
       text('syncManualResult', 'Syncing…');
       // AF: Refresh now first checks the folder permission and asks for it again when it's gone.
       const permission = await pageFolderPermission();
       pagePermissionSeen = permission === 'not-connected' ? null : permission;
-      if (permission !== 'not-connected' && (permission !== 'granted' || accessLost())) {
+      if (!popup && permission !== 'not-connected' && (permission !== 'granted' || accessLost())) {
         if (regrantState === 'refused') regrantState = 'idle';
         const result = await regrant('refresh-now');
         if (!result.ok || result.worker !== 'granted') {
@@ -786,16 +743,19 @@
       }
       void refresh({check: true, source: 'refresh-now'});
     });
-    for (const input of document.querySelectorAll('input[name="syncSource"]')) {
-      input.addEventListener('change', () => { if (input.checked) void setSource(input.value); });
-    }
-    $('syncRename').addEventListener('click', async () => {
-      try { await send('RENAME', {name: $('syncName').value.trim()}); error(''); await refresh(); } catch (failure) { error(failure.message); }
-    });
+    $('syncSource').addEventListener('change', () => void setSource($('syncSource').value));
+    $('restoreClose').addEventListener('click', () => notify(''));
+    UI.inline($('syncNameRow'), close => UI.editRow({value: $('syncName').textContent, label: 'Name of this phone', maxLength: 30, onCancel: close,
+      onSave: async name => {
+        try { await send('RENAME', {name}); error(''); text('syncName', name); close(); await refresh(); }
+        catch (failure) { error(failure.message); }
+      }}));
     $('syncDisconnect').addEventListener('click', async () => {
-      if (!globalThis.confirm('Disconnect this phone from the sync folder?')) return;
+      if (!await UI.confirm({title: 'Disconnect this phone?', accept: 'Disconnect', icon: 'x', danger: true, text: $('syncRemoveOwn').checked
+        ? 'This phone’s tabs are removed from the sync folder.' : 'This phone’s tabs stay in the sync folder.'})) return;
       try {
         const result = await send('DISCONNECT', {remove: $('syncRemoveOwn').checked});
+        await closeAccessPage();
         await refresh();
         if (result?.fileKept) error('Disconnected. The sync folder wasn’t reachable, so this phone’s tabs are still in it. Other devices keep showing them until the file is deleted.');
       } catch (failure) { error(failure.message); }
@@ -819,7 +779,8 @@
   // The dashboard toggles the "hidden" class on views and Settings tabs; start when either Sync place is shown.
   // The lost-access message works on every page of the dashboard, so it's wired here, not in start().
   $('syncLostFix')?.addEventListener('click', async () => {
-    globalThis.ArboraDebug?.log('sync-lost-fix-tapped', {picker: fixNeedsPicker});
+    globalThis.ArboraDebug?.log('sync-lost-fix-tapped', {picker: fixNeedsPicker, popup});
+    if (popup) { await openAccessPage('fix'); return; }
     if (fixNeedsPicker) {
       const picking = choose(); // the picker needs this tap, so it opens first
       globalThis.ArboraSettingsTab?.('sync');
@@ -835,7 +796,7 @@
   // refuses, only Fix or Refresh now ask again). Taps on the sync buttons handle it themselves.
   document.addEventListener('click', event => {
     if (!accessLost() || regrantState !== 'idle') return;
-    if (event.target?.closest?.('#syncLostFix, #syncLostClose, #syncRefresh, #syncChoose, #syncReconnect')) return;
+    if (event.target?.closest?.('#syncLostFix, #syncLostClose, #syncRefresh, #syncedRefresh, #syncChoose, #syncReconnect')) return;
     void automaticRecovery('tap');
   }, true);
   $('syncLostClose')?.addEventListener('click', () => {
@@ -849,7 +810,6 @@
     globalThis.ArboraDebug?.log('page-visibility', {state: document.visibilityState});
     if (document.visibilityState === 'visible') void checkLost();
   });
-  void checkLost();
   setInterval(() => { if (document.visibilityState === 'visible') void checkLost(); }, 60000);
   // Debug (AE): the page checks its own folder permission every 10 s while visible and logs each change,
   // to pin down when Vivaldi withdraws access. queryPermission never prompts.

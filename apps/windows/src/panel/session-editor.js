@@ -45,7 +45,7 @@ function displayCopy(document) {
 
 // Session Management Layout ED1–ED13. The Edit view opens a session inside the Session Management panel and
 // edits a copy of it; nothing in the browser changes until the user opens something (ED5, ED9).
-export function connectSessionEditor({ request, claimEdit, showMessage, openSession, onClose }) {
+export function connectSessionEditor({ request, claimEdit, showMessage, openSession, onClose, choosePlace }) {
   const target = document.querySelector('#session-editor');
   const bar = document.querySelector('.edit-bar');
   const back = document.querySelector('#edit-back');
@@ -200,6 +200,31 @@ export function connectSessionEditor({ request, claimEdit, showMessage, openSess
     }
   }
 
+  // 5: Open here. A Tree is created in this window, a folder asks where, a tab goes to Dynamic.
+  async function openHere(id) {
+    try {
+      const [part] = newWindowTrees(current.edited, id).filter((tree) => !tree.isDefault);
+      const item = part ?? newWindowTrees(current.edited, id)[0].children[0];
+      if (!item) return;
+      if (item.kind === 'tab') {
+        if (await confirmTabAction('Open', 1)) await request({ type: 'open-synced-tabs', tabs: [{ url: item.url, title: item.title, customName: item.customName ?? null }], active: true });
+        return;
+      }
+      const count = [...tabsIn(item)].length;
+      if (!await confirmTabAction('Open', count)) return;
+      const placeId = item.kind === 'folder' ? await choosePlace?.(`Add "${item.name}" to…`) : undefined;
+      if (item.kind === 'folder' && !placeId) return;
+      await request({ type: 'open-synced-part', item, icons: current.edited.icons, session: true, ...(placeId && { placeId }) });
+    } catch (error) {
+      showMessage(error.message);
+    }
+  }
+
+  function* tabsIn(node) {
+    if (node.kind === 'tab') yield node;
+    else for (const child of node.children ?? []) yield* tabsIn(child);
+  }
+
   async function openInNewWindow(id) {
     try {
       await request({ type: 'open-session-part', trees: newWindowTrees(current.edited, id), icons: current.edited.icons });
@@ -271,6 +296,7 @@ export function connectSessionEditor({ request, claimEdit, showMessage, openSess
       expandAll: () => change((edited) => expandAll(edited, id, true)),
       collapseAll: () => change((edited) => expandAll(edited, id, false)),
       newWindow: () => void openInNewWindow(id),
+      openHere: () => void openHere(id),
     };
     if (kind !== 'tab') {
       showContextMenu(event, editFolderMenu(common, { excluded, isDefault, kind }));
@@ -339,7 +365,7 @@ export function connectSessionEditor({ request, claimEdit, showMessage, openSess
       }
     }
     const display = displayCopy(changesBox.checked && parent ? changesOnly(parent, edited) : edited);
-    const state = { treeNameBoldDefault: display.treeNameBoldDefault, windows: display.trees.windows, closed: { groups: [] } };
+    const state = { treeNameBoldDefault: display.treeNameBoldDefault, treeNameItalicDefault: display.treeNameItalicDefault, windows: display.trees.windows, closed: { groups: [] } };
     const windowNames = windowTitles(state.windows);
     const context = {
       handlers, windowNames, windowMenu,

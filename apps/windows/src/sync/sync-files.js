@@ -70,7 +70,7 @@ function restorePlaceholderFields(nodes, base) {
   }
 }
 
-export async function syncDigest({ info, trees, icons, treeNameBoldDefault }) {
+export async function syncDigest({ info, trees, icons, treeNameBoldDefault, treeNameItalicDefault }) {
   // File-local icon IDs and the generated session ID/timestamps change on each build.
   const iconIds = new Map(Object.keys(icons).map((id, index) => [id, index]));
   function normalizeIcons(node) {
@@ -82,7 +82,8 @@ export async function syncDigest({ info, trees, icons, treeNameBoldDefault }) {
   }
   const windows = trees.windows.map((window) => ({ ...window, trees: window.trees.map(normalizeIcons) }));
   const bytes = new TextEncoder().encode(JSON.stringify([info.deviceName, info.appVersion, windows, Object.values(icons),
-    ...(typeof treeNameBoldDefault === 'boolean' ? [treeNameBoldDefault] : [])]));
+    ...(typeof treeNameBoldDefault === 'boolean' ? [treeNameBoldDefault] : []),
+    ...(typeof treeNameItalicDefault === 'boolean' ? [{ italic: treeNameItalicDefault }] : [])]));
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

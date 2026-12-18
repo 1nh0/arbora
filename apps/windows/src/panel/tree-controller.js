@@ -48,7 +48,8 @@ function syncedNode(node, device, icons, expansion, handlers, folderIconPreferen
     ...(favicon && { syncedFavicon: 'data:image/png;base64,' + favicon }),
     ...(node.kind !== 'tab' && { icon }),
     ...(node.kind === 'tree' && { nameFontWeight: node.nameFontWeight === 'bold' ||
-      ((node.nameFontWeight ?? 'default') === 'default' && device.document?.treeNameBoldDefault) ? 'bold' : 'normal' }),
+      ((node.nameFontWeight ?? 'default') === 'default' && device.document?.treeNameBoldDefault) ? 'bold' : 'normal',
+    nameSlant: node.nameFontStyle === 'italic' || ((node.nameFontStyle ?? 'default') === 'default' && device.document?.treeNameItalicDefault) ? 'italic' : 'normal' }),
     ...(node.kind !== 'tab' && { expanded }),
   };
   return { ...item, ...handlers(item, device, node) };
@@ -297,7 +298,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
       const mode = await restoreChoice({ title: `Restore ${label || deviceName}`, words: restoreWords(scope), autoSave, tabCount });
       if (!mode) return;
       if (mode === 'replace') {
-        await ask({ type: 'replace-synced', scope, item, windows, deviceName, icons, autoSave, treeNameBoldDefault: device.document?.treeNameBoldDefault });
+        await ask({ type: 'replace-synced', scope, item, windows, deviceName, icons, autoSave, treeNameBoldDefault: device.document?.treeNameBoldDefault, treeNameItalicDefault: device.document?.treeNameItalicDefault });
       } else if (mode === 'window' || scope === 'device' || scope === 'window') {
         const sources = scope === 'device' || scope === 'window' ? windows : [null];
         for (const source of sources) {
@@ -329,7 +330,9 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     const copied = node.kind === 'tree' && node.isDefault ? { ...node, name: device.name, isDefault: false } : node;
     try {
       if (confirmed || await confirmTabAction('Open', countTabs([copied]))) {
-        await ask({ type: 'open-synced-part', item: copied, icons: document.icons ?? {} });
+        const placeId = copied.kind === 'folder' ? await choosePlace(`Add "${copied.name}" to…`) : undefined;
+        if (copied.kind === 'folder' && !placeId) return;
+        await ask({ type: 'open-synced-part', item: copied, icons: document.icons ?? {}, ...(placeId && { placeId }) });
       }
     } catch {
       showMessage("Arbora couldn't open the synced item.");
@@ -395,6 +398,23 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     }
     modify(node, event, visible, sectionId);
     showSelection();
+  }
+
+  // 5: a folder from Synced tabs or a session asks where to go: a Tree or folder in this window.
+  function choosePlace(title) {
+    return new Promise((resolve) => {
+      let chosen = null;
+      picker?.close();
+      picker = openMovePicker({
+        ids: [], place: { title, action: 'Add' },
+        getSnapshot: () => snapshot,
+        getIcons: () => treeIcons,
+        createFolder: () => undefined,
+        rename: (id, name) => send('rename', id, { name }),
+        move: (id) => { chosen = id; },
+        onClose: () => { picker = undefined; resolve(chosen); },
+      });
+    });
   }
 
   function pickMoveDestination(ids) {
@@ -759,6 +779,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
         });
       }
       if (kind === 'tree') actions.setNameFont = weight => send('set-tree-name-font', id, {weight});
+      if (kind === 'tree') actions.setNameStyle = style => send('set-tree-name-font', id, {style});
       if (kind === 'tree') actions.changeIcon = () => openIconWindow(node, event, showMessage);
       if (view) {
         showContextMenu(event, viewTabMenu(view, {
@@ -773,7 +794,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
       showContextMenu(event, kind === 'tab'
         ? tabMenu(actions, { hibernated: isHibernated(id), allowPrivate, incognito })
         : kind === 'folder' ? folderMenu(actions, { incognito }) : treeMenu(actions,
-          { isDefault, views, toggleView: syncToggleView, incognito, syncConnected: syncAvailable, nameFontWeight: node.nameFontWeight }));
+          { isDefault, views, toggleView: syncToggleView, incognito, syncConnected: syncAvailable, nameFontWeight: node.nameFontWeight, nameFontStyle: node.nameFontStyle ?? 'default' }));
     }
     return {
       onContextMenu: menu,
@@ -1282,6 +1303,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
   // Called when the saved live state or the Tree icons changed elsewhere (for example in Settings).
   return {
     requestSession,
+    choosePlace,
     onSyncConnect(listener) {
       syncConnected = listener;
     },

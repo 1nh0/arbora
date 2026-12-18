@@ -203,7 +203,8 @@ export async function openSessionPart({ trees, icons, synced = false }, reciproc
   return reciprocity.run({ type: 'open-trees-window', trees: window.trees, synced });
 }
 
-export async function openSyncedPart({ item, icons = {} }, nativeWindowId, reciprocity) {
+// `placeId`: where a folder goes (5). `session`: the item comes from a saved session, whose icons are this browser's kind.
+export async function openSyncedPart({ item, icons = {}, placeId, session = false }, nativeWindowId, reciprocity) {
   if (!item || !['tree', 'folder'].includes(item.kind)) throw new Error('The synced item is no longer available.');
   const wrapper = item.kind === 'tree' ? item : {
     id: 'synced-folder-root', kind: 'tree', name: item.name, isDefault: false,
@@ -214,18 +215,19 @@ export async function openSyncedPart({ item, icons = {} }, nativeWindowId, recip
     trees: { windows: [{ id: 'synced-part', order: 0, expanded: true, active: null, excluded: false, trees: [wrapper] }] },
     icons,
   };
-  const [window] = replacementState(document, await matchSyncedTreeIcons([wrapper], icons)).windows;
+  const [window] = replacementState(document, await (session ? matchTreeIcons(icons) : matchSyncedTreeIcons([wrapper], icons))).windows;
   const namedTrees = window.trees.filter((tree) => !tree.isDefault);
   const items = item.kind === 'folder' ? [namedTrees[0]?.children[0]] : namedTrees;
-  return reciprocity.run({ type: 'open-synced-items', items, targetNativeWindowId: nativeWindowId });
+  return reciprocity.run({ type: 'open-synced-items', items, targetNativeWindowId: nativeWindowId,
+    ...(typeof placeId === 'string' && { placeId }) });
 }
 
 // Rev.10 Restore… > Replace current session, for a synced device, window, Tree or folder. Same rule as opening a
 // saved session (I4/NS5): what's open is saved first when Auto Save Sessions is on, then everything is replaced.
-export async function replaceWithSynced({ scope, windows, item, deviceName, icons = {}, autoSave, treeNameBoldDefault }, reciprocity) {
+export async function replaceWithSynced({ scope, windows, item, deviceName, icons = {}, autoSave, treeNameBoldDefault, treeNameItalicDefault }, reciprocity) {
   const loaded = syncedReplaceWindows(scope, { windows, item, deviceName });
   const document = { info: { modified: new Date().toISOString() }, trees: { windows: loaded }, icons,
-    ...(typeof treeNameBoldDefault === 'boolean' && {treeNameBoldDefault}) };
+    ...(typeof treeNameBoldDefault === 'boolean' && {treeNameBoldDefault}), ...(typeof treeNameItalicDefault === 'boolean' && {treeNameItalicDefault}) };
   const iconIds = await matchSyncedTreeIcons(loaded.flatMap(({ trees }) => trees), icons);
   const store = await openSessionStore();
   try {

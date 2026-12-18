@@ -95,7 +95,7 @@ test('starting the Manager creates one fresh Tree with an Inbox and touches no f
  assert.equal(session.activeTabs.length,3,'creation scope adopts every eligible tab into the Inbox');
  assert.ok(session.activeTabs.every(t=>t.folderId===session.inboxId));
  assert.equal(stacks[0].title,'Research');assert.equal(stacks[0].count,2);
- assert.equal(mode.launchMode,'tab');
+ assert.equal(mode.launchMode,'popup','27: the pop-up is the default');
  for(const key of Object.keys(before))assert.deepEqual(h.saved[key],before[key],key+' untouched');
  assert.deepEqual(Object.keys(h.saved).filter(k=>!(k in before)),[SESSION_KEY]);
  assert.equal(h.calls.creates.length,0);assert.equal(h.calls.updates.length,0);assert.deepEqual(h.calls.forbidden,[]);
@@ -144,7 +144,7 @@ test('action switch persists popup mode and icon never enumerates native invento
  const h=harness();await h.drain();
  let mode=await h.send('SET_MODE',{mode:'popup'});
  assert.equal(mode.ok,true);
- assert.equal(mode.data.expectedPopup,'quick-popup.html');
+ assert.equal(mode.data.expectedPopup,'dashboard.html?popup');
  assert.equal(h.saved.arboraAndroidSettingsV1.launchMode,'popup');
  h.events.onClicked.fire();await h.drain();
  assert.equal(h.calls.creates.length,0);
@@ -178,7 +178,7 @@ test('untrusted sender and malformed commands are refused',async()=>{
  assert.equal(h.calls.updates.length,0);
 });
 const FULL='chrome-extension://manager-test-extension/dashboard.html';
-const QUICK='chrome-extension://manager-test-extension/quick-popup.html';
+const QUICK='chrome-extension://manager-test-extension/dashboard.html?popup';
 const NAVKEY='arboraAndroidDashboardTabsV1';
 test('legacy restore, legacy export and native stack copy are gone',async()=>{
  const h=harness({...FOREIGN});
@@ -284,9 +284,9 @@ test('concurrent commands from Quick Popup and Full Dashboard commit in order on
  assert.equal(h.saved[SESSION_KEY].session.folders.length,9);
 });
 
-test('popup mode targets Quick Manager while default keeps no action popup',async()=>{
- const h=harness();await h.drain();assert.equal(h.calls.popup.at(-1),'');
- const mode=await h.send('SET_MODE',{mode:'popup'});assert.equal(mode.data.expectedPopup,'quick-popup.html');
+test('27: the pop-up is the default and opens the same page; tab mode keeps no action popup',async()=>{
+ const h=harness();await h.drain();assert.equal(h.calls.popup.at(-1),'dashboard.html?popup');
+ const mode=await h.send('SET_MODE',{mode:'tab'});assert.equal(mode.data.expectedPopup,'');assert.equal(h.calls.popup.at(-1),'');
 });
 test('shared opener reuses known dashboard when own-URL query is empty',async()=>{
  const h=harness();await h.send('OPEN_DASHBOARD');h.controls.queryEmpty=true;
@@ -328,15 +328,27 @@ test('persisted dashboard IDs survive worker wake but foreign IDs in a new brows
  h=harness(saved);h.setTabs([{id:100,url:'https://unrelated.example/'}]);h.controls.queryEmpty=true;
  await h.send('OPEN_DASHBOARD');assert.equal(h.calls.updates.length,0);
 });
-test('Quick Popup is denied files/settings/diagnostic operations but shares the canonical Tree commands',async()=>{
- const h=harness();await h.send('STATE');const before=structuredClone(h.saved);
- for(const action of ['SET_MODE','LAUNCH_DIAGNOSTIC','CHECK_LAUNCH_CAPABILITIES']){
-  const r=await h.send(action,{mode:'popup',backup:{}},undefined,QUICK);assert.equal(r.ok,false);assert.match(r.error,/Full Dashboard/);
+test('the pop-up is the same page as the tab view and may do everything it does; other pages may not',async()=>{
+ const h=harness();await h.send('STATE');
+ for(const action of ['LAUNCH_DIAGNOSTIC','CHECK_LAUNCH_CAPABILITIES','JOURNAL_SNAPSHOT'])assert.equal((await h.send(action,{},undefined,QUICK)).ok,true,action);
+ assert.equal((await h.send('SESSION_FILES',{operation:{type:'LIST'}},undefined,QUICK)).ok,true);
+ const before=structuredClone(h.saved);
+ for(const url of [FULL+'?other',FULL.replace('dashboard','other')]){
+  const r=await h.send('SET_MODE',{mode:'popup'},undefined,url);assert.equal(r.ok,false);assert.match(r.error,/Open Arbora/);
  }
  assert.deepEqual(h.saved,before);
  const created=await command(h,{type:'CREATE_FOLDER',name:'Quick folder',parentId:null},QUICK);
  assert.equal(created.ok,true);
  assert.deepEqual((await h.send('STATE')).data.session.folders.map(f=>f.name),['Inbox','Quick folder']);
+});
+test('Pop-up button: sets the pop-up, opens it, and restores what the icon opens, also after a failure',async()=>{
+ const h=harness();await h.drain();await h.send('SET_MODE',{mode:'tab'}); // the icon opens the tab view, so there is something to restore
+ assert.match((await h.send('OPEN_POPUP')).error,/can’t open the pop-up/,'a browser without openPopup says so');
+ const seen=[];h.chrome.action.openPopup=async()=>{seen.push(h.calls.popup.at(-1));};
+ assert.equal((await h.send('OPEN_POPUP')).ok,true);
+ assert.deepEqual(seen,['dashboard.html?popup']);assert.equal(h.calls.popup.at(-1),'');
+ h.chrome.action.openPopup=async()=>{throw Error('no');};
+ assert.match((await h.send('OPEN_POPUP')).error,/didn’t open/);assert.equal(h.calls.popup.at(-1),'');
 });
 test('full-only launch diagnostics are aggregate and deep links never perform file operations',async()=>{
  const h=harness();await h.send('OPEN_DASHBOARD',{section:'files'},undefined,QUICK);
@@ -346,12 +358,12 @@ test('full-only launch diagnostics are aggregate and deep links never perform fi
  assert.equal((await h.send('CONSUME_DASHBOARD_INTENT')).data.section,'files');
  assert.equal(h.saved.arboraAndroidSettingsV1,undefined);
 });
-test('Quick markup has no file/evidence/settings workflow and uses one shared tree controller',()=>{
- const html=fs.readFileSync(path.join(root,'quick-popup.html'),'utf8'),js=fs.readFileSync(path.join(root,'quick-popup.js'),'utf8');
- assert.doesNotMatch(html,/<input[^>]*type=["']file|src="(?:dashboard|evidence|migration|manager-ui)\.js/);
- assert.doesNotMatch(js,/SCAN|ACCEPT|IMPORT_MANAGER_BACKUP|EXPORT_MANAGER_BACKUP|SET_MODE|Blob|window\.(prompt|confirm)|storage\.local\.set/);
- assert.match(html,/manager-tree-ui.js/);assert.match(html,/Open Full Dashboard/);
- const shared=fs.readFileSync(path.join(root,'manager-tree-ui.js'),'utf8');assert.doesNotMatch(shared,/window\.(confirm|prompt)|storage\.local\.set|TabTreeAndroidV1|FileReader|Blob/);
+test('one page for both views; browser dialogs and direct Tree writes are never used',()=>{
+ const html=fs.readFileSync(path.join(root,'dashboard.html'),'utf8');
+ assert.match(html,/<head>[\s\S]*popup-size\.js[\s\S]*<\/head>/,'the size is set before anything is drawn');
+ for(const file of ['manager-tree-ui.js','manager-ui.js','sync-ui.js','tab-journal.js'])
+  assert.doesNotMatch(fs.readFileSync(path.join(root,file),'utf8'),/(?:window|globalThis)\.(?:confirm|prompt|alert)\(/,file);
+ assert.doesNotMatch(fs.readFileSync(path.join(root,'manager-tree-ui.js'),'utf8'),/storage\.local\.set|FileReader|Blob/);
 });
 
 test('failed dashboard lookup without cached IDs fails conservatively',async()=>{

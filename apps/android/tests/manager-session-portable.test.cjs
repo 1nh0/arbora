@@ -30,7 +30,7 @@ function browser({tabs = [], stacks = []} = {}) {
   env.chrome = {
     storage: {local: {
       async get(key) { return {[key]: structuredClone(env.storage[key])}; },
-      async set(values) { env.writes.push(...Object.keys(values)); Object.assign(env.storage, structuredClone(values)); }}},
+      async set(values) { if (env.failNextSet) { const why = env.failNextSet; env.failNextSet = null; throw Error(why); } env.writes.push(...Object.keys(values)); Object.assign(env.storage, structuredClone(values)); }}},
     tabs: {
       async create(props) { env.calls.create.push(props); return nativeTab(9000 + env.calls.create.length, 'created', {url: props.url}); },
       async update(id, props) { env.calls.update.push([id, props]); return {id}; },
@@ -113,9 +113,48 @@ test('named copies save, list, export and replace by ID; removal is explicit', a
   await svc.sessionFiles({type: 'REPLACE', source: 'named', id, expectedRevision: p.expectedRevision, confirmed: true});
   assert.deepEqual(env.storage[KEY].session.folders, core.deserializeSession(saved).folders);
   await svc.sessionFiles({type: 'REMOVE', id});
-  assert.deepEqual((await svc.sessionFiles({type: 'LIST'})).entries, []);
+  assert.deepEqual((await svc.sessionFiles({type: 'LIST'})).entries.map(e => e.automatic), [true], 'only the automatic save from before the replace is left');
   await assert.rejects(svc.sessionFiles({type: 'EXPORT', source: 'named', id}), /unavailable/);
   env.noNative();
+});
+
+test('automatic saves: made before every replace, only the 5 newest are kept, manual saves are never removed', async () => {
+  const env = browser({tabs: [nativeTab(1, 'a')]});
+  const svc = env.worker();
+  await svc.state();
+  const canonical = (await svc.sessionFiles({type: 'EXPORT', source: 'active'})).canonical;
+  for (let i = 0; i < 30; i++) await svc.sessionFiles({type: 'SAVE', name: 'Mine ' + i});
+  await assert.rejects(svc.sessionFiles({type: 'SAVE', name: 'One too many'}), /Export or remove/);
+  const replace = async () => {
+    const {expectedRevision} = await svc.sessionFiles({type: 'PREVIEW', source: 'file', canonical});
+    return svc.sessionFiles({type: 'REPLACE', source: 'file', canonical, expectedRevision, confirmed: true});
+  };
+  let before;
+  for (let i = 0; i < 7; i++) {
+    await svc.command({type: 'CREATE_FOLDER', name: 'Step ' + i, parentId: null});
+    before = env.storage[KEY].session;
+    await replace();
+  }
+  const {entries} = await svc.sessionFiles({type: 'LIST'});
+  const automatic = entries.filter(e => e.automatic);
+  assert.equal(automatic.length, 5);
+  assert.equal(entries.length, 35);
+  assert.match(automatic[0].name, /^Before import, \d{1,2} \p{L}+$/u);
+  const newest = core.deserializeSession((await svc.sessionFiles({type: 'EXPORT', source: 'named', id: automatic[0].id})).canonical);
+  assert.deepEqual(newest, before, 'the newest one is the session as it was just before the replace');
+});
+
+test('if the automatic save fails, the replace does not run', async () => {
+  const env = browser({tabs: [nativeTab(1, 'a')]});
+  const svc = env.worker();
+  await svc.state();
+  const canonical = (await svc.sessionFiles({type: 'EXPORT', source: 'active'})).canonical;
+  await svc.command({type: 'CREATE_FOLDER', name: 'Keep me', parentId: null});
+  const {expectedRevision} = await svc.sessionFiles({type: 'PREVIEW', source: 'file', canonical});
+  const before = structuredClone(env.storage[KEY]);
+  env.failNextSet = 'QUOTA_BYTES quota exceeded';
+  await assert.rejects(svc.sessionFiles({type: 'REPLACE', source: 'file', canonical, expectedRevision, confirmed: true}), /save your current session first.*nothing was changed/);
+  assert.deepEqual(env.storage[KEY], before);
 });
 
 test('invalid or unconfirmed imports change nothing: Tree, rollback and bindings stay intact', async () => {
@@ -338,7 +377,7 @@ test('reset and rescan rebuilds 59 managed tabs out of 60 observed, keeps Closed
   assert.equal(after.session.closedTabs[0].id, closed.session.closedTabs[0].id);
   assert.equal(after.session.activeTabs.find(tab => tab.id === filed).folderId, folder);
   assert.equal(byUrl(after.session, url('duplicate')).length, 2);
-  assert.equal((await svc.sessionFiles({type:'LIST'})).entries.length, 1);
+  assert.deepEqual((await svc.sessionFiles({type:'LIST'})).entries.map(e => e.automatic), [true, false], 'the reset saved the session first');
   assert.deepEqual(core.deserializeSession(env.storage[KEY].rollback), closed.session);
   assert.equal(env.storage[KEY].runtime.bindings.length, 59);
   env.noNative();

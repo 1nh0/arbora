@@ -64,3 +64,27 @@ test('#311: portable Windows/Android documents and synced replacement keep Tree 
   assert.equal(restored.session.treeNameBoldDefault,true);
   assert.equal(restored.session.folders.find(f=>f.name==='Synthetic').nameFontWeight,'normal');
 });
+
+test('italic Tree names: saved, exported, synced and restored; Windows reads the same file and skips it',async()=>{
+  const env=fixture(), svc=env.worker(); await svc.state();
+  const treeId=(await svc.command({type:'CREATE_FOLDER',name:'Tree'})).result.folderId;
+  await svc.command({type:'SET_TREE_NAME_FONT',folderId:treeId,style:'italic'});
+  const session=(await svc.command({type:'SET_TREE_NAME_FONT',italicDefault:true})).session;
+  const tree=core.deserializeSession((await svc.sessionFiles({type:'EXPORT',source:'active'})).canonical).folders.find(f=>f.id===treeId);
+  assert.equal(tree.nameFontStyle,'italic');assert.equal(tree.nameFontWeight,undefined,'bold is a separate choice');
+  assert.equal(session.treeNameItalicDefault,true);
+  await assert.rejects(svc.command({type:'SET_TREE_NAME_FONT',folderId:treeId,style:'slanted'}));
+  await assert.rejects(svc.command({type:'SET_TREE_NAME_FONT',folderId:treeId}));
+  const {ArboraSyncDocument:D}=loadBrowserScript('sync-document.js',{Intl,ArboraSyncCrypto:{decodeBase64:()=>new Uint8Array(16)},ArboraSyncFiles:{sha256Hex:async value=>value}});
+  const device={deviceId:'abcd',deviceName:'Synthetic',installKey:'AAAAAAAAAAAAAAAAAAAAAA==',appVersion:'1.0.0'};
+  const doc=JSON.parse(JSON.stringify(D.buildFromTrees(session,device,{newId:()=>uuid(99)})));
+  const {readSessionDocument}=await import('../../windows/src/shared/session-document.js');
+  assert.equal(readSessionDocument(doc,{sync:true}).trees.windows[0].trees[1].name,'Tree');
+  const read=JSON.parse(JSON.stringify(D.read(doc)));
+  assert.equal(read.treeNameItalicDefault,true);assert.equal(read.windows[0].trees[1].nameFontStyle,'italic');
+  assert.notEqual(await D.digest(doc),await D.digest({...doc,treeNameItalicDefault:undefined}));
+  const {plan}=require('../sync-restore.js');
+  const restore=replace=>plan({device:{...read,sourceId:device.installKey},replace,session:core.createSession({sessionId:uuid(1),inboxId:uuid(2),createdAt:'2026-11-13T00:00:00.000Z'}),runtime:{syncedOrder:{}},core,model:Model,now:'2026-11-13T00:00:04.000Z'});
+  assert.equal((await restore(true)).session.treeNameItalicDefault,true);
+  assert.equal((await restore(false)).session.folders.find(f=>f.name==='Tree').nameFontStyle,'italic');
+});

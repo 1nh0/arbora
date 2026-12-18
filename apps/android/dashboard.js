@@ -1,102 +1,141 @@
-/* Full Dashboard view and Settings-tab switching only. All Tree, settings and file work lives in manager-*.js. */
+/* Arbora's page, for the pop-up and the tab view: which view or Settings page shows, and the simple settings.
+ * All Tree, session file and sync work lives in manager-*.js and sync-ui.js. */
 'use strict';
 (()=>{
- const views={tree:'logicalManager',stacks:'inventory',settings:'settingsPanel',sync:'syncPanel'};
+ const $=id=>document.getElementById(id),UI=globalThis.ArboraUI;
+ UI.paintIcons();
+ UI.wireChoices();
+ const views={tree:'logicalManager',move:'moveView',settings:'settingsPanel',sync:'syncPanel',session:'sessionView'};
  function show(view){
    if(!views[view])view='tree';
-   for(const button of document.querySelectorAll('button[data-view]'))button.setAttribute('aria-selected',String(button.dataset.view===view));
-   for(const [name,id] of Object.entries(views))document.getElementById(id).classList.toggle('hidden',name!==view);
+   for(const [name,id] of Object.entries(views))$(id).classList.toggle('hidden',name!==view);
  }
- // Settings tabs: Status · Appearance · Sync · Storage & backup · Diagnostics. One card shows at a time.
- const tabs=['status','appearance','behavior','sync','storage','diagnostics'];
- function settingsTab(name){
-   if(!tabs.includes(name))name='status';
-   for(const button of document.querySelectorAll('button[data-settings-tab]'))button.setAttribute('aria-selected',String(button.dataset.settingsTab===name));
-   for(const section of document.querySelectorAll('[data-settings-section]'))section.classList.toggle('hidden',section.dataset.settingsSection!==name);
-   document.getElementById('settingsPanel').dataset.tab=name;
+ // Settings: a list of pages (Status · Appearance · Behavior · Sync · Sessions and Backups · Diagnostics); Diagnostics has its own pages.
+ const pages=[...document.querySelectorAll('[data-settings-section]')];
+ let page=null;
+ function settingsPage(name){
+   page=pages.find(section=>section.dataset.settingsSection===name)||pages[0];
+   for(const section of pages)section.classList.toggle('hidden',section!==page);
+   $('settingsPanel').dataset.tab=page.dataset.settingsSection;
+   $('settingsTitle').textContent=page.dataset.title;
+   $('settingsBack').setAttribute('aria-label',page===pages[0]?'Back to Trees':'Back');
+   $('diagFilesBar').classList.toggle('hidden',page.dataset.settingsSection!=='files');
+   $('settingsScroll').scrollTop=0;
  }
+ $('settingsBack').addEventListener('click',()=>{if(page===pages[0])show('tree');else settingsPage(page.dataset.parent||'list');});
  globalThis.ArboraDashboardShow=show;
- globalThis.ArboraSettingsTab=(name)=>{settingsTab(name);show('settings');};
+ globalThis.ArboraSettingsTab=name=>{settingsPage(name);show('settings');};
  document.addEventListener('click',event=>{
-   const tab=event.target.closest?.('button[data-settings-tab]');if(tab){settingsTab(tab.dataset.settingsTab);return;}
-   const button=event.target.closest?.('button[data-view]');if(button)show(button.dataset.view);
- });
- for (const checkbox of document.querySelectorAll('[data-folder-icon-pref]')) {
-   const key = checkbox.dataset.folderIconPref;
-   chrome.storage.local.get(key).then(values => { checkbox.checked = values[key] === true; }).catch(() => {});
-   checkbox.addEventListener('change', () => {
-     void chrome.storage.local.set({[key]: checkbox.checked}).catch(() => {});
-   });
- }
- const tapAction = document.getElementById('singleTapAction');
- const tapKey = 'arboraAndroidSingleTapAction';
- if (tapAction) {
-   chrome.storage.local.get(tapKey).then(values => {
-     tapAction.value = values[tapKey] === 'select' ? 'select' : 'open';
-   }).catch(() => {});
-   tapAction.addEventListener('change', () => {
-     void chrome.storage.local.set({[tapKey]: tapAction.value}).catch(() => {});
-   });
- }
- // Settings › Behavior › New Tab opens (0.9.3): New Tab from Arbora's menus, in the background (default) or active.
- const newTabOpens = document.getElementById('newTabOpens');
- const newTabKey = 'arboraAndroidNewTabOpensV1';
- if (newTabOpens) {
-   chrome.storage.local.get(newTabKey).then(values => {
-     newTabOpens.value = values[newTabKey] === 'active' ? 'active' : 'background';
-   }).catch(() => {});
-   newTabOpens.addEventListener('change', () => {
-     void chrome.storage.local.set({[newTabKey]: newTabOpens.value === 'active' ? 'active' : 'background'}).catch(() => {});
-   });
- }
- const confirmActions = document.getElementById('confirmTabActions');
- const confirmThreshold = document.getElementById('tabConfirmationThreshold');
- const confirmationKey = 'arboraAndroidTabConfirmation';
- const updateConfirmation = value => {
-   confirmActions.checked = value?.enabled !== false;
-   confirmThreshold.value = Number.isSafeInteger(value?.threshold) && value.threshold >= 1 ? value.threshold : 8;
- };
- chrome.storage.local.get(confirmationKey).then(values => updateConfirmation(values[confirmationKey])).catch(() => {});
- for (const control of [confirmActions, confirmThreshold]) {
-   control.addEventListener('change', () => {
-     if (!confirmThreshold.reportValidity()) return;
-     void chrome.storage.local.set({[confirmationKey]: {enabled: confirmActions.checked, threshold: confirmThreshold.valueAsNumber}}).catch(() => {});
-   });
- }
- chrome.storage.onChanged?.addListener((changes, area) => {
-   if (area === 'local' && changes[confirmationKey]) updateConfirmation(changes[confirmationKey].newValue);
+   const tab=event.target.closest?.('button[data-settings-tab]');if(tab){settingsPage(tab.dataset.settingsTab);return;}
+   const button=event.target.closest?.('button[data-view]');if(!button)return;
+   if(button.dataset.view==='settings')settingsPage('list');
+   show(button.dataset.view);
  });
 
- // Closed history display only; retention and portable session are not changed.
- const closedShown = document.getElementById('closedTabsShown');
- const closedKey = 'arboraAndroidClosedTabsShownV1';
- const validClosed = value=>['100','200','300','400','all'].includes(String(value))?String(value):'200';
- if (closedShown) {
-   chrome.storage.local.get(closedKey).then(values=>{closedShown.value=validClosed(values[closedKey]);}).catch(()=>{});
-   closedShown.addEventListener('change',()=>void chrome.storage.local.set({[closedKey]:validClosed(closedShown.value)}).catch(()=>{}));
-   chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes[closedKey])closedShown.value=validClosed(changes[closedKey].newValue);});
+ // One setting in chrome.storage.local: read it, show it, save it, follow changes made in the other view.
+ const local=chrome.storage.local;
+ function setting(key,paint){
+   local.get(key).then(values=>paint(values[key])).catch(()=>paint(undefined));
+   chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes[key])paint(changes[key].newValue);});
+   return value=>void local.set({[key]:value}).catch(()=>{});
  }
- // Settings › Appearance › Text size: one size for the whole extension (dashboard and Quick Manager).
- const FONT_KEY='arboraAndroidFontSizeV1',FONT_SIZES=[11,12,13,14,15,16,17,18,19,20,22,24],FONT_DEFAULT=16;
- const fontSize=value=>FONT_SIZES.includes(Number(value))?Number(value):FONT_DEFAULT;
- const applyFont=value=>document.documentElement.style.setProperty('--tree-font-size',fontSize(value)+'px');
- try{
-  chrome.storage.local.get(FONT_KEY).then(r=>{applyFont(r[FONT_KEY]);const select=document.getElementById('appearanceFontSize');if(select)select.value=String(fontSize(r[FONT_KEY]));}).catch(()=>{});
-  chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes[FONT_KEY]){applyFont(changes[FONT_KEY].newValue);const select=document.getElementById('appearanceFontSize');if(select)select.value=String(fontSize(changes[FONT_KEY].newValue));}});
-  document.getElementById('appearanceFontSize')?.addEventListener('change',event=>{const value=fontSize(event.target.value);applyFont(value);void chrome.storage.local.set({[FONT_KEY]:value});});
- }catch{applyFont(FONT_DEFAULT);}
- // Settings › Appearance › Result box: how long confirmations stay above the Tree (0 = until ×; default 3).
- const CLOSE_KEY='arboraAndroidResultAutoCloseV1',CLOSE_CHOICES=[0,2,3,5,8,10,15,30];
- const closeSecs=value=>CLOSE_CHOICES.includes(Number(value))?Number(value):3;
- try{
-  const sel=()=>document.getElementById('appearanceResultClose');
-  chrome.storage.local.get(CLOSE_KEY).then(r=>{if(sel())sel().value=String(closeSecs(r[CLOSE_KEY]));}).catch(()=>{});
-  chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes[CLOSE_KEY]&&sel())sel().value=String(closeSecs(changes[CLOSE_KEY].newValue));});
-  sel()?.addEventListener('change',event=>{void chrome.storage.local.set({[CLOSE_KEY]:closeSecs(event.target.value)});});
- }catch{}
+ function choice(id,key,allowed,standard,{paint,store=value=>value}={}){
+   const select=$(id),clean=value=>allowed.includes(String(value))?String(value):standard;
+   const save=setting(key,value=>{select.value=clean(value);paint?.(select.value);});
+   select.addEventListener('change',()=>{paint?.(select.value);save(store(clean(select.value)));});
+ }
+ for(const box of document.querySelectorAll('[data-folder-icon-pref]')){
+   const save=setting(box.dataset.folderIconPref,value=>{box.checked=value===true;});
+   box.addEventListener('change',()=>save(box.checked));
+ }
+ choice('singleTapAction','arboraAndroidSingleTapAction',['open','select'],'open');
+ choice('newTabOpens','arboraAndroidNewTabOpensV1',['background','active'],'background');
+ choice('closedTabsShown','arboraAndroidClosedTabsShownV1',['100','200','300','400','all'],'200',
+   {paint:value=>$('closedTabsShownWarning').classList.toggle('hidden',value!=='all')});
+ // How long confirmations stay on screen (0 = until ×).
+ choice('appearanceResultClose','arboraAndroidResultAutoCloseV1',['0','2','3','5','8','10','15','30'],'3',{store:Number});
+ // One text size for the whole extension; rows, icons and buttons follow it.
+ choice('appearanceFontSize','arboraAndroidFontSizeV1',[...$('appearanceFontSize').options].map(option=>option.value),'17',
+   {store:Number,paint:value=>document.documentElement.style.setProperty('--tree-font-size',value+'px')});
+ {
+   const on=$('confirmTabActions'),from=$('tabConfirmationThreshold');
+   const save=setting('arboraAndroidTabConfirmation',value=>{
+     on.checked=value?.enabled!==false;
+     UI.setChoice(from,Number.isSafeInteger(value?.threshold)&&value.threshold>=1?value.threshold:8);
+     $('confirmFromRow').classList.toggle('off',!on.checked);from.disabled=!on.checked;
+   });
+   for(const control of [on,from])control.addEventListener('change',()=>save({enabled:on.checked,threshold:Number(from.value)}));
+ }
+ // Line between Trees: one setting for both views. Rows that don't apply are hidden.
+ {
+   const ids={style:'treeLineStyle',color:'treeLineColor',width:'treeLineWidth',length:'treeLineLength',align:'treeLineAlign'};
+   const standard={style:'none',color:'auto',width:1,length:100,align:'center'},picker=$('treeLinePicker'),root=document.documentElement;
+   const listed=(id,value)=>value!=='other'&&[...$(id).options].some(option=>option.value===String(value));
+   let line={...standard};
+   const save=setting('arboraTreeLineV1',value=>{
+     line={...standard};
+     for(const [key,id] of Object.entries(ids))if(value&&listed(id,value[key]))line[key]=value[key];
+     const own=/^#[\da-f]{6}$/i.test(value?.color)&&!listed(ids.color,value.color);
+     if(own)line.color=value.color;
+     for(const [key,id] of Object.entries(ids))$(id).value=own&&key==='color'?'other':String(line[key]);
+     const drawn=!['none','space'].includes(line.style);
+     for(const row of document.querySelectorAll('.line-part'))row.classList.toggle('hidden',!drawn||(row.classList.contains('line-align')&&Number(line.length)===100));
+     $('treeLineExample').classList.toggle('hidden',line.style==='none');
+     if(line.style==='none')delete root.dataset.treeLine;else root.dataset.treeLine=line.style;
+     root.dataset.lineAlign=line.align;
+     const parts={style:drawn?line.style:'solid',color:line.color==='auto'?'var(--muted)':line.color,width:line.width+'px',length:line.length+'%'};
+     for(const [name,text] of Object.entries(parts))root.style.setProperty('--line-'+name,text);
+   });
+   for(const [key,id] of Object.entries(ids))$(id).addEventListener('change',()=>{
+     const value=$(id).value;
+     if(value==='other'){picker.value=line.color==='auto'?'#2f8f83':line.color;if(listed(id,line.color))$(id).value=line.color;picker.click();return;}
+     save({...line,[key]:['width','length'].includes(key)?Number(value):value});
+   });
+   picker.addEventListener('change',()=>save({...line,color:picker.value}));
+ }
+ // 2: Row spacing, one setting for both views. Compact rows stay big enough to tap.
+ // 2: Row spacing = the height of a row in px, the same in both views. Unset follows the text size (3.3 × text).
+ // Down and up change it by 2 px; the two example rows below change with it.
+ {
+   const root=document.documentElement,min=32,max=72,step=2,key='arboraRowSpacingV1';
+   const example=$('rowSpacingExample'),value=$('rowSpacingValue'),down=$('rowSpacingDown'),up=$('rowSpacingUp'),note=$('rowSpacingNote');
+   for(const title of ['Arbora: Tab Tree Manager','Vivaldi Forum'])example.append(UI.row({title,symbol:'page',menu:()=>{}}));
+   const standard=()=>Math.round(3.3*(parseFloat(getComputedStyle(document.body).fontSize)||17));
+   const clean=raw=>Number.isInteger(raw)&&raw>=min&&raw<=max?raw:raw==='compact'?Math.round(2.8*(parseFloat(getComputedStyle(document.body).fontSize)||17)):null;
+   let height=null;
+   const paint=()=>{
+     const shown=height??standard();
+     if(height===null)root.style.removeProperty('--row-h');else root.style.setProperty('--row-h',height+'px');
+     value.textContent=shown+' px';
+     note.textContent=height===null||height===standard()?'Standard':'Standard: '+standard()+' px';
+     down.disabled=shown<=min;up.disabled=shown>=max;
+   };
+   const save=setting(key,raw=>{height=clean(raw);paint();});
+   const move=by=>{const next=Math.min(max,Math.max(min,(height??standard())+by));height=next===standard()?null:next;paint();save(height);};
+   down.addEventListener('click',()=>move(-step));up.addEventListener('click',()=>move(step));
+   $('appearanceFontSize').addEventListener('change',()=>requestAnimationFrame(paint));
+   chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.arboraAndroidFontSizeV1)requestAnimationFrame(paint);});
+ }
+ // 8: Theme, this phone only (theme.js reads it before anything is drawn).
+ {
+   const theme=$('appearanceTheme');theme.value=globalThis.ArboraTheme.get();
+   theme.addEventListener('change',()=>globalThis.ArboraTheme.set(theme.value));
+   addEventListener('storage',event=>{if(event.key==='arboraThemeV1')theme.value=globalThis.ArboraTheme.get();});
+ }
+ // This phone only: kept in this page's own storage because it is needed before anything is drawn.
+ const size=$('popupSize');size.value=globalThis.ArboraPopup.get();
+ size.addEventListener('change',()=>{globalThis.ArboraPopup.set(size.value);$('popupSizeNote').classList.remove('hidden');});
+ // release-notices.js (shared with Windows) works with a number of hours; here it is a list of choices.
+ {
+   const hours=document.querySelector('[data-release-settings] input'),select=$('releaseInterval');
+   const paint=()=>UI.setChoice(select,hours.value||0,hours.value+' hours');
+   select.addEventListener('change',()=>{hours.value=select.value;hours.dispatchEvent(new Event('change'));});
+   new MutationObserver(paint).observe(document.querySelector('[data-release-settings]'),{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true,characterData:true});
+   setting('arboraReleaseCheckHours',value=>{if(Number.isFinite(value))hours.value=String(value);paint();});
+ }
  // Eye icon on every passphrase field: press to show or hide what is typed (rev.10).
- const EYE='<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
- const EYE_OFF='<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg>';
+ const EYE='<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+ const EYE_OFF=EYE.replace('</svg>','<path d="M3 3l18 18"/></svg>');
  for(const input of document.querySelectorAll('input[type="password"]')){
    const wrap=document.createElement('span');wrap.className='pw-wrap';
    input.replaceWith(wrap);wrap.append(input);
@@ -105,6 +144,6 @@
    eye.addEventListener('click',()=>{input.type=input.type==='text'?'password':'text';paint();input.focus();});
    paint();wrap.append(eye);
  }
- settingsTab('status');
+ settingsPage('list');
  show('tree');
 })();
