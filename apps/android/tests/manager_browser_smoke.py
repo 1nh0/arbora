@@ -5,7 +5,7 @@ headless mode) at a phone size, and walks the redesigned screens: the button
 bar, New Tree / New Folder, Move to…, Tree name style, Close and Closed Tabs,
 search, and the Appearance settings (theme, row spacing, line between Trees).
 Every check runs in the pop-up (dashboard.html?popup) and in the Dashboard tab,
-because both must offer the same features (docs/ANDROID-POPUP-VS-FULL.md).
+because both must offer the same features (https://github.com/Nel-E/temporary/blob/main/docs/android/popup-vs-full.md).
 Screenshots go to artifacts/screenshots/tab-tree-android-*.png.
 """
 from pathlib import Path
@@ -173,7 +173,7 @@ def main():
             check_appearance(full, 'full')
             shot(full, 'full')
 
-            # Same Settings pages in both (docs/ANDROID-POPUP-VS-FULL.md).
+            # Same Settings pages in both (https://github.com/Nel-E/temporary/blob/main/docs/android/popup-vs-full.md).
             pages = "[...document.querySelectorAll('[data-settings-section=list] [data-settings-tab]')].map(b => b.textContent.trim())"
             assert popup.evaluate(pages) == full.evaluate(pages), 'pop-up and Dashboard list different Settings pages'
             for page, label in [(popup, 'pop-up'), (full, 'Dashboard')]:
