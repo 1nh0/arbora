@@ -157,7 +157,7 @@
   void run(async () => {
     try {
       const size = Number((await chrome.storage.local.get('arboraAndroidFontSizeV1')).arboraAndroidFontSizeV1);
-      if (size >= 8 && size <= 40) document.documentElement.style.setProperty('--tree-font-size', size + 'px');
+      if (size >= 6 && size <= 24) document.documentElement.style.setProperty('--tree-font-size', size + 'px');
     } catch (_) { /* normal size */ }
     if (!Location.supported()) { say(Location.noFolderSupport); return; }
     await goFirst('open');

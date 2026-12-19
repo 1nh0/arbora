@@ -54,9 +54,21 @@
    {paint:value=>$('closedTabsShownWarning').classList.toggle('hidden',value!=='all')});
  // How long confirmations stay on screen (0 = until ×).
  choice('appearanceResultClose','arboraAndroidResultAutoCloseV1',['0','2','3','5','8','10','15','30'],'3',{store:Number});
- // One text size for the whole extension; rows, icons and buttons follow it.
- choice('appearanceFontSize','arboraAndroidFontSizeV1',[...$('appearanceFontSize').options].map(option=>option.value),'17',
-   {store:Number,paint:value=>document.documentElement.style.setProperty('--tree-font-size',value+'px')});
+ // One text size for the whole extension; rows, icons and buttons follow it. Down and up change it by 1 px, 6–24 px.
+ {
+   const min=6,max=24,standard=17,value=$('fontSizeValue'),down=$('fontSizeDown'),up=$('fontSizeUp'),note=$('fontSizeNote');
+   const clean=raw=>Number.isInteger(raw)&&raw>=min&&raw<=max?raw:standard;
+   let size=standard;
+   const paint=()=>{
+     document.documentElement.style.setProperty('--tree-font-size',size+'px');
+     value.textContent=size+' px';
+     note.textContent=size===standard?'Standard':'Standard: '+standard+' px';
+     down.disabled=size<=min;up.disabled=size>=max;
+   };
+   const save=setting('arboraAndroidFontSizeV1',raw=>{size=clean(raw);paint();});
+   const move=by=>{size=Math.min(max,Math.max(min,size+by));paint();save(size);};
+   down.addEventListener('click',()=>move(-1));up.addEventListener('click',()=>move(1));
+ }
  {
    const on=$('confirmTabActions'),from=$('tabConfirmationThreshold');
    const save=setting('arboraAndroidTabConfirmation',value=>{
@@ -93,14 +105,14 @@
    });
    picker.addEventListener('change',()=>save({...line,color:picker.value}));
  }
- // 2: Row spacing, one setting for both views. Compact rows stay big enough to tap.
- // 2: Row spacing = the height of a row in px, the same in both views. Unset follows the text size (3.3 × text).
+ // 2: Row spacing = the height of a row in px, the same in both views, 22–72 px. Unset is the standard, 36 px; a row still
+ // grows to fit bigger text.
  // Down and up change it by 2 px; the two example rows below change with it.
  {
-   const root=document.documentElement,min=32,max=72,step=2,key='arboraRowSpacingV1';
+   const root=document.documentElement,min=22,max=72,step=2,key='arboraRowSpacingV1';
    const example=$('rowSpacingExample'),value=$('rowSpacingValue'),down=$('rowSpacingDown'),up=$('rowSpacingUp'),note=$('rowSpacingNote');
    for(const title of ['Arbora: Tab Tree Manager','Vivaldi Forum'])example.append(UI.row({title,symbol:'page',menu:()=>{}}));
-   const standard=()=>Math.round(3.3*(parseFloat(getComputedStyle(document.body).fontSize)||17));
+   const standard=()=>36;
    const clean=raw=>Number.isInteger(raw)&&raw>=min&&raw<=max?raw:raw==='compact'?Math.round(2.8*(parseFloat(getComputedStyle(document.body).fontSize)||17)):null;
    let height=null;
    const paint=()=>{
@@ -113,7 +125,6 @@
    const save=setting(key,raw=>{height=clean(raw);paint();});
    const move=by=>{const next=Math.min(max,Math.max(min,(height??standard())+by));height=next===standard()?null:next;paint();save(height);};
    down.addEventListener('click',()=>move(-step));up.addEventListener('click',()=>move(step));
-   $('appearanceFontSize').addEventListener('change',()=>requestAnimationFrame(paint));
    chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.arboraAndroidFontSizeV1)requestAnimationFrame(paint);});
  }
  // 8: Theme, this phone only (theme.js reads it before anything is drawn).
