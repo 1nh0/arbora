@@ -145,7 +145,7 @@ def check_appearance(page, label):
     page.click('#fontSizeDown')
     page.wait_for_function("getComputedStyle(document.body).fontSize === '16px'")
     assert page.inner_text('#fontSizeNote') == 'Standard: 17 px', f'{label}: Text size note'
-    page.wait_for_function("document.querySelector('#rowSpacingValue').textContent === Math.round(3.3 * 16) + ' px'")
+    assert page.inner_text('#rowSpacingValue') == '36 px', f'{label}: Row spacing standard is 36 px'
     page.evaluate("chrome.storage.local.set({arboraAndroidFontSizeV1: 6})")
     page.wait_for_function("document.querySelector('#fontSizeValue').textContent === '6 px'")
     assert page.locator('#fontSizeDown').is_disabled(), f'{label}: Text size goes below 6 px'

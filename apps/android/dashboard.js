@@ -105,13 +105,14 @@
    });
    picker.addEventListener('change',()=>save({...line,color:picker.value}));
  }
- // 2: Row spacing = the height of a row in px, the same in both views, 22–72 px. Unset follows the text size (3.3 × text).
+ // 2: Row spacing = the height of a row in px, the same in both views, 22–72 px. Unset is the standard, 36 px; a row still
+ // grows to fit bigger text.
  // Down and up change it by 2 px; the two example rows below change with it.
  {
    const root=document.documentElement,min=22,max=72,step=2,key='arboraRowSpacingV1';
    const example=$('rowSpacingExample'),value=$('rowSpacingValue'),down=$('rowSpacingDown'),up=$('rowSpacingUp'),note=$('rowSpacingNote');
    for(const title of ['Arbora: Tab Tree Manager','Vivaldi Forum'])example.append(UI.row({title,symbol:'page',menu:()=>{}}));
-   const standard=()=>Math.round(3.3*(parseFloat(getComputedStyle(document.body).fontSize)||17));
+   const standard=()=>36;
    const clean=raw=>Number.isInteger(raw)&&raw>=min&&raw<=max?raw:raw==='compact'?Math.round(2.8*(parseFloat(getComputedStyle(document.body).fontSize)||17)):null;
    let height=null;
    const paint=()=>{
