@@ -51,10 +51,10 @@ small{display:block;color:var(--muted);font-size:.82em;font-weight:400;font-styl
 .icon-button.save{color:var(--teal)}
 
 /* Tree rows */
-.tree-row{display:flex;align-items:center;min-height:var(--row-h,3.3em);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.row-main{flex:1;min-width:0;min-height:var(--row-h,3.3em);display:flex;align-items:center;gap:.6em;padding:0 0 0 calc(.82em + var(--depth,0)*1.18em);border:0;background:none;text-align:left}
+.tree-row{display:flex;align-items:center;min-height:var(--row-h,36px);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.row-main{flex:1;min-width:0;min-height:var(--row-h,36px);display:flex;align-items:center;gap:.6em;padding:0 0 0 calc(.82em + var(--depth,0)*1.18em);border:0;background:none;text-align:left}
 .row-main:disabled{cursor:default;color:inherit}
-.tree-row .more{height:var(--row-h,3.3em);max-height:3.3em}
+.tree-row .more{height:var(--row-h,36px);max-height:3.3em}
 .stepper output{min-width:3.6em;text-align:center;font-variant-numeric:tabular-nums}
 .stepper .icon-button:disabled{opacity:.35}
 #rowSpacingExample{margin:0 .82em .6em;border:1px solid var(--line);border-radius:12px;overflow:hidden;pointer-events:none}
@@ -70,8 +70,8 @@ small{display:block;color:var(--muted);font-size:.82em;font-weight:400;font-styl
 .tree-row.section{margin:8px 8px 4px;border-radius:10px;background:var(--pane)}
 .tree-row.section .row-main{padding-left:calc(.82em - 8px)}.tree-row.section.no-menu .row-main{padding-right:calc(3.3em - 8px)}
 .tree-line{display:none;pointer-events:none}
-[data-tree-line] .tree-line{display:block;width:var(--line-length,100%);margin:calc(var(--row-h,3.3em)*.136) auto;border-top:var(--line-width,1px) var(--line-style,solid) var(--line-color,var(--muted))}
-[data-tree-line=space] .tree-line{height:calc(var(--row-h,3.3em)*.273);margin:0;border:0}
+[data-tree-line] .tree-line{display:block;width:var(--line-length,100%);margin:calc(var(--row-h,36px)*.136) auto;border-top:var(--line-width,1px) var(--line-style,solid) var(--line-color,var(--muted))}
+[data-tree-line=space] .tree-line{height:calc(var(--row-h,36px)*.273);margin:0;border:0}
 [data-line-align=left] .tree-line{margin-left:0}[data-line-align=right] .tree-line{margin-right:0}
 #treeLineExample{margin:0 .82em}#treeLineExample .row{padding-inline:0}
 .picker{position:absolute;width:1px;height:1px;padding:0;border:0;opacity:0}
