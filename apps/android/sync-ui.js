@@ -154,8 +154,11 @@
     collapsed = new Set(keys);
     try { void chrome.storage.local.set({[COLLAPSED_KEY]: keys}); } catch { /* kept for this page only */ }
   }
-  const isOpen = key => collapsed?.has(key) === true;
+  // Search expands the visible path without touching the saved keys, just like My Trees.
+  let find = '';
+  const isOpen = key => Boolean(find) || collapsed?.has(key) === true;
   function toggle(key) {
+    if (find) return;
     if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
     saveCollapsed();
     if (lastView) renderDevices(lastView);
@@ -297,14 +300,37 @@
   const redraw = () => { if (lastView) renderDevices(lastView); };
   const line = (value, depth = 0) => { const p = element('p', 'hint', value); p.style.setProperty('--depth', String(depth)); return p; };
 
-  function renderNodes(children, container, depth, prefix, selection, tabFavicons) {
+  const nodeName = node => node.kind === 'tree' && node.isDefault ? 'Dynamic' : (node.name || 'Untitled');
+  const matches = value => Boolean(value && value.toLowerCase().includes(find));
+
+  // Keep original nodes for counts, menus and restore. A matching container includes its whole subtree.
+  function searchPaths(windows, deviceTitle) {
+    if (!find) return null;
+    const visible = new Set();
+    function visit(node, inherited) {
+      const hit = inherited || (node.kind === 'tab'
+        ? [node.customName, node.title, node.url].some(matches) : matches(nodeName(node)));
+      for (const child of node.children || []) visit(child, hit);
+      if (hit || node.children?.some(child => visible.has(child))) visible.add(node);
+    }
+    windows.forEach((win, index) => {
+      const hit = matches(deviceTitle) || (windows.length > 1 && matches(win.name || `Window ${index + 1}`));
+      for (const tree of win.trees || []) visit(tree, hit);
+      if (hit || win.trees?.some(tree => visible.has(tree))) visible.add(win);
+    });
+    return visible;
+  }
+
+  function renderNodes(children, container, depth, prefix, selection, tabFavicons, paths) {
     for (const child of children || []) {
+      if (paths && !paths.has(child)) continue;
       const key = prefix + child.id;
       if (child.kind === 'tab') {
         const title = child.customName || child.title || child.url || 'Untitled';
         const icon = tabFavicons?.[child.faviconId];
         const open = () => void openHere({title, count: 1, kind: 'tab', selection: {...selection, nodeId: child.id}});
-        const r = UI.row({title, depth, images: [icon ? 'data:image/png;base64,' + icon : null, UI.faviconUrl(child.url)], label: title.slice(0, 80),
+        const note = find && !matches(title) ? [child.title, child.url].find(matches)?.slice(0, 300) : '';
+        const r = UI.row({title, depth, find, note, images: [icon ? 'data:image/png;base64,' + icon : null, UI.faviconUrl(child.url)], label: title.slice(0, 80),
           cls: 'tab' + (picked === key ? ' picked' : ''), menuLabel: 'Actions for tab ' + title.slice(0, 60),
           menu: () => UI.sheet({title, columns: 2, items: [{label: 'Open in Dynamic', icon: 'go', run: open}, {label: 'Copy URL', icon: 'copy', disabled: !child.url, run: () => {
             void navigator.clipboard.writeText(child.url).then(() => notify('URL copied.'), () => notify('Clipboard is not available here.'));
@@ -318,13 +344,13 @@
         container.append(r);
       } else if (child.kind === 'folder' || child.kind === 'tree') {
         const open = isOpen(key), isTree = child.kind === 'tree';
-        const name = isTree && child.isDefault ? 'Dynamic' : (child.name || 'Untitled');
+        const name = nodeName(child);
         const urls = tabUrls(child.children);
-        container.append(UI.row({title: name, ...treeIcon(selection, child), depth, open, count: urls.length, cls: 'holder',
+        container.append(UI.row({title: name, find, ...treeIcon(selection, child), depth, open, count: urls.length, cls: 'holder',
           onTap: () => toggle(key), menu: nodeMenu(name, urls, child.kind, {...selection, nodeId:child.id, ...(isTree && {treeId:child.id})})}));
         if (!open) continue;
         if (!child.children?.length) container.append(line('Empty', depth + 1));
-        renderNodes(child.children, container, depth + 1, prefix, selection, tabFavicons);
+        renderNodes(child.children, container, depth + 1, prefix, selection, tabFavicons, paths);
       }
     }
   }
@@ -334,6 +360,7 @@
     const root = $('syncDevices');
     const scroll = root.scrollTop;
     root.replaceChildren();
+    $('syncedSearchBar').parentElement.classList.toggle('hidden', !view.connected);
     $('syncedRefresh').classList.toggle('hidden', !view.connected);
     text('syncedStatus', view.connected && view.lastCheck ? 'Last check ' + ago(new Date(view.lastCheck).toISOString()) : '');
     if (!view.connected) {
@@ -353,23 +380,27 @@
       }
       const key = 'd:' + device.filename, open = isOpen(key);
       const windows = (device.windows || []).slice().sort((a, b) => a.order - b.order);
+      const paths = searchPaths(windows, title);
+      if (paths && !paths.size) continue;
       const urls = windows.flatMap(window => (window.trees || []).flatMap(tree => tabUrls(tree.children)));
       const platform = {android: 'Android', windows: 'Windows'}[device.platform] || 'Device';
-      root.append(UI.row({title, note: `${platform} · updated ${ago(device.updated)}`, symbol: device.platform === 'android' ? 'phone' : 'screen', cls: 'device',
+      root.append(UI.row({title, find, note: `${platform} · updated ${ago(device.updated)}`, symbol: device.platform === 'android' ? 'phone' : 'screen', cls: 'device',
         open, count: urls.length, onTap: () => toggle(key), menu: nodeMenu(title, urls, 'device', {filename:device.filename})}));
       if (!open) continue;
       if (!windows.length) root.append(line('No open tabs.', 1));
       windows.forEach((window, index) => {
+        if (paths && !paths.has(window)) return;
         const prefix = device.filename + '|', selection = {filename:device.filename, windowId:window.id};
-        if (windows.length === 1) { renderNodes(window.trees, root, 1, prefix, selection, device.tabFavicons); return; }
+        if (windows.length === 1) { renderNodes(window.trees, root, 1, prefix, selection, device.tabFavicons, paths); return; }
         const windowKey = prefix + 'w:' + window.id, windowOpen = isOpen(windowKey);
         const windowUrls = (window.trees || []).flatMap(tree => tabUrls(tree.children));
         const name = window.name || `Window ${index + 1}`;
-        root.append(UI.row({title: name, symbol: 'window', depth: 1, open: windowOpen, count: windowUrls.length,
+        root.append(UI.row({title: name, find, symbol: 'window', depth: 1, open: windowOpen, count: windowUrls.length,
           onTap: () => toggle(windowKey), menu: nodeMenu(name, windowUrls, 'window', selection)}));
-        if (windowOpen) renderNodes(window.trees, root, 2, prefix, selection, device.tabFavicons);
+        if (windowOpen) renderNodes(window.trees, root, 2, prefix, selection, device.tabFavicons, paths);
       });
     }
+    if (find && !root.querySelector('.device')) root.append(line('No matches'));
     root.scrollTop = scroll;
   }
 
@@ -715,6 +746,18 @@
   function start() {
     if (started) return;
     started = true;
+    const input = $('syncedSearch');
+    input.addEventListener('input', () => {
+      find = input.value.trim().toLowerCase();
+      show('syncedClearSearch', Boolean(input.value));
+      $('syncDevices').scrollTop = 0;
+      redraw();
+    });
+    $('syncedClearSearch').addEventListener('click', () => {
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+      input.focus();
+    });
     $('restoreRetry').addEventListener('click', async () => {
       try { reportRestore(await send('RESTORE', {type:'retry'})); }
       catch (error) { notify(error.message); }

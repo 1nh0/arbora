@@ -238,6 +238,9 @@
 
 <section id="syncPanel" class="view hidden" aria-label="Synced tabs">
  <div class="content">
+  <div class="top">
+   <label id="syncedSearchBar" class="searchbar"><i data-icon="search"></i><input id="syncedSearch" type="text" inputmode="search" enterkeyhint="search" placeholder="Search tabs and Trees" spellcheck="false" autocomplete="off" aria-label="Search synced tabs and Trees"><button id="syncedClearSearch" class="icon-button hidden" type="button" aria-label="Clear search"><i data-icon="x"></i></button></label>
+  </div>
  <header class="page-head"><button class="icon-button" type="button" data-view="tree" aria-label="Back to Trees"><i data-icon="back"></i></button><span class="grow"><strong>Synced tabs</strong><small id="syncedStatus" role="status" aria-live="polite"></small></span><button id="syncedRefresh" class="icon-button" type="button" aria-label="Refresh"><i data-icon="refresh"></i></button></header>
  <div id="restoreNotice" class="notice spaced hidden"><span id="restoreStatus" role="status" aria-live="polite"></span><button type="button" id="restoreRetry" hidden>Retry closing old tabs</button><button type="button" id="restoreClose" class="close" aria-label="Dismiss this message">×</button></div>
  <div id="syncDevices" class="scroll" role="tree" aria-label="Synced tabs from other devices"></div>
