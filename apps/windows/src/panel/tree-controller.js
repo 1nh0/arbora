@@ -29,17 +29,17 @@ export function updatedText(timestamp, now = Date.now()) {
   return '· ' + updatedSince(timestamp, now);
 }
 
-function syncedNode(node, device, icons, expansion, handlers, folderIconPreferences) {
+function syncedNode(node, device, icons, expansion, handlers, folderIconPreferences, searching) {
   const id = `${device.filename}:${node.id}`;
   const title = node.kind === 'tab' ? node.customName ?? (node.title || node.url)
     : node.kind === 'tree' && node.isDefault ? DEFAULT_TREE_LABEL : node.name;
-  const children = node.children?.map((child) => syncedNode(child, device, icons, expansion, handlers, folderIconPreferences)) ?? [];
+  const children = node.children?.map((child) => syncedNode(child, device, icons, expansion, handlers, folderIconPreferences, searching)) ?? [];
   const showIcon = node.kind === 'tree' || (node.kind === 'folder' && (node.iconMode === 'custom'
     ? folderIconPreferences.arboraCustomFolderIcons : folderIconPreferences.arboraFolderFavicons));
   const entry = showIcon ? icons[node.iconId] : undefined;
   const icon = entry?.emoji ? { type: 'emoji', text: entry.emoji } : entry?.data
     ? { type: 'image', mime: entry.mime, data: entry.data } : undefined;
-  const expanded = node.kind === 'tab' ? undefined : expansion[`${device.filename}:${node.id}`] ?? false;
+  const expanded = node.kind === 'tab' ? undefined : expansion[id] ?? searching;
   const total = countTabs(node.children ?? []);
   const count = node.kind === 'folder' && expanded ? (node.children ?? []).filter(({ kind }) => kind === 'tab').length : total;
   const favicon = node.kind === 'tab' && device.document?.tabFavicons?.[node.faviconId];
@@ -61,7 +61,7 @@ function matchingSyncedNodes(nodes, words, options, above = []) {
     const match = node.kind === 'tab' && nodeMatches(node, words, options, above);
     const ownMatch = node.kind !== 'tab' && nodeMatches(node, words, options, above);
     if (!match && !ownMatch && !children.length) return null;
-    return { ...node, children, ...(node.kind !== 'tab' && children.length ? { expanded: true } : {}) };
+    return { ...node, children };
   }).filter(Boolean);
 }
 
@@ -137,12 +137,15 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
   let syncAvailable = false;
   let syncDevices = [];
   let syncExpanded = false;
+  // Search starts fully expanded. Manual toggles last only until the next query.
+  let searchExpansion = {};
   let syncSectionVisible = false;
   let selectionDomain = 'local';
 
   function syncVisibility() {
     const query = search?.query();
-    const visible = syncAvailable && syncDevices.length > 0 && views.syncedTabs && syncExpanded &&
+    const expanded = query ? (searchExpansion.section ?? true) : syncExpanded;
+    const visible = syncAvailable && syncDevices.length > 0 && views.syncedTabs && expanded &&
       syncSectionVisible && !document.hidden && (!query || query.options.synced);
     void ask({ type: 'sync-visibility', visible }).catch(() => {});
   }
@@ -255,7 +258,9 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
         selectSynced(node, event, visible, sectionId);
       },
       onToggle(expanded) {
-        const key = device.filename + ':' + node.id;
+        // syncedNode already prefixes the source ID with the filename.
+        const key = node.id;
+        if (search?.query()) { searchExpansion[key] = expanded; return; }
         void chrome.storage.local.get('syncedExpansion').then(({ syncedExpansion = {} }) => {
           syncedExpansion[key] = expanded;
           return chrome.storage.local.set({ syncedExpansion });
@@ -916,7 +921,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
         return;
       }
       const sectionVisible = Boolean(synced) && query?.mode !== 'list';
-      if (sectionVisible !== syncSectionVisible) {
+      if (sectionVisible !== syncSectionVisible || expandForSearch) {
         syncSectionVisible = sectionVisible;
         syncVisibility();
       }
@@ -972,7 +977,13 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     if (query && !query.options.synced) return undefined;
     const requested = syncDevices;
     if (!requested.length) return undefined;
-    const { syncedExpansion = {} } = await chrome.storage.local.get('syncedExpansion').catch(() => ({}));
+    const searching = Boolean(query);
+    const syncedExpansion = searching ? searchExpansion
+      : (await chrome.storage.local.get('syncedExpansion').catch(() => ({}))).syncedExpansion ?? {};
+    function remember(key, expanded) {
+      syncedExpansion[key] = expanded;
+      if (!searching) void chrome.storage.local.set({ syncedExpansion });
+    }
     const devices = [...requested].sort((a, b) => Date.parse(b.updated ?? 0) - Date.parse(a.updated ?? 0));
     const prepared = [];
     const listRows = [];
@@ -986,12 +997,12 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
         const windowLabel = treeWindows.length > 1 ? (window.name || `Window ${index + 1}`) : '';
         const roots = window.trees.map((tree) => syncedNode(tree, device, doc.icons ?? {}, syncedExpansion,
           (node, currentDevice, source) => syncedHandlers(node, currentDevice, currentDevice.filename + ':' + index,
-            doc, index, treeWindows.length, source), folderIconPreferences));
+            doc, index, treeWindows.length, source), folderIconPreferences, searching));
         const matched = query?.options?.synced && query.words
           ? matchingSyncedNodes(roots, query.words, query.options, [displayName]) : roots;
         if (query?.options?.synced && query.words && !matched.length) continue;
         if (windowLabel) trees.push({ id: `${device.filename}:window:${index}`, kind: 'window', title: windowLabel,
-          expanded: syncedExpansion[`${device.filename}:window:${index}`] ?? false, children: matched,
+          expanded: syncedExpansion[`${device.filename}:window:${index}`] ?? searching, children: matched,
           onContextMenu: (event) => showContextMenu(event, syncedItemMenu('window', {
             restore: () => restoreSynced('window', { windows: [window], device, icons: doc.icons ?? {}, label: windowLabel }),
             open: async () => {
@@ -1024,20 +1035,14 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
           }
         }
       }
+      if (searching && !trees.length && !device.reason && !device.passphraseNeeded) continue;
       const count = treeWindows.reduce((sum, window) => sum + countTabs(window.trees), 0);
       const statusText = device.reason ?? (device.passphraseNeeded ? '' : updatedText(device.updated));
       prepared.push({ ...device, displayName, trees, count, statusText, platform: doc?.info?.platform,
         reason: device.reason, passphraseNeeded: device.passphraseNeeded,
-        expanded: syncedExpansion['device:' + device.filename] === true,
-        onToggle: (expanded) => {
-          syncedExpansion['device:' + device.filename] = expanded;
-          void chrome.storage.local.set({ syncedExpansion });
-          syncVisibility();
-        },
-        onWindowToggle: (id, expanded) => {
-          syncedExpansion[id] = expanded;
-          void chrome.storage.local.set({ syncedExpansion });
-        },
+        expanded: syncedExpansion['device:' + device.filename] ?? searching,
+        onToggle: (expanded) => remember('device:' + device.filename, expanded),
+        onWindowToggle: remember,
         onUnlock: () => chrome.tabs.create({ url: chrome.runtime.getURL('src/settings/settings.html#sync-folder-unlock') }),
         onContextMenu: (event) => showContextMenu(event, syncedDeviceMenu({
           restore: () => restoreSynced('device', { windows: treeWindows, device, icons: doc.icons ?? {}, label: displayName }),
@@ -1067,13 +1072,12 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     const total = prepared.reduce((sum, device) => sum + device.count, 0);
     if (query?.options?.synced && query.words && query.mode !== 'list' && !prepared.some((d) => d.trees.length)) return undefined;
     return {
-      devices: prepared.filter((device) => device.count || device.reason || device.passphraseNeeded), count: total,
-      expanded: syncedExpansion.section === true,
+      devices: prepared.filter((device) => device.count || device.reason || device.passphraseNeeded || (searching && device.trees.length)), count: total,
+      expanded: syncedExpansion.section ?? searching,
       listRows,
       onToggle: (expanded) => {
-        syncedExpansion.section = expanded;
-        void chrome.storage.local.set({ syncedExpansion });
-        syncExpanded = expanded;
+        remember('section', expanded);
+        if (!searching) syncExpanded = expanded;
         syncVisibility();
       },
       onContextMenu: (event) => showContextMenu(event, [
@@ -1089,8 +1093,10 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
   }
 
   function setSyncedExpansion(filename, expanded) {
-    if (!filename) { syncExpanded = expanded; syncVisibility(); }
-    void chrome.storage.local.get('syncedExpansion').then(({ syncedExpansion = {} }) => {
+    const searching = Boolean(search?.query());
+    const preferences = searching ? Promise.resolve({ syncedExpansion: searchExpansion })
+      : chrome.storage.local.get('syncedExpansion');
+    void preferences.then(({ syncedExpansion = {} }) => {
       for (const device of syncDevices) {
         if (filename && device.filename !== filename) continue;
         const visit = nodes => { for (const node of nodes || []) if (node.kind !== 'tab') {
@@ -1110,11 +1116,16 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
           for (const key of Object.keys(syncedExpansion)) if (key.startsWith(device.filename + ':')) syncedExpansion[key] = expanded;
         }
       }
-      return chrome.storage.local.set({ syncedExpansion });
+      if (!filename) {
+        if (!searching) syncExpanded = expanded;
+        syncVisibility();
+      }
+      if (!searching) return chrome.storage.local.set({ syncedExpansion });
     }).then(() => render()).catch(() => {});
   }
 
   search?.onChange(() => {
+    searchExpansion = {};
     expandForSearch = true;
     render();
   });
