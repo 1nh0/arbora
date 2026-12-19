@@ -140,6 +140,27 @@ def check_appearance(page, label):
     assert page.locator('#rowSpacingExample .tree-row').count() >= 2, f'{label}: no example rows'
     page.evaluate("chrome.storage.local.set({arboraRowSpacingV1: null})")
 
+    # Text size: a stepper, 6–24 px in steps of 1; the page and Row spacing follow it.
+    assert page.inner_text('#fontSizeValue') == '17 px', f'{label}: Text size starts at 17 px'
+    page.click('#fontSizeDown')
+    page.wait_for_function("getComputedStyle(document.body).fontSize === '16px'")
+    assert page.inner_text('#fontSizeNote') == 'Standard: 17 px', f'{label}: Text size note'
+    page.wait_for_function("document.querySelector('#rowSpacingValue').textContent === Math.round(3.3 * 16) + ' px'")
+    page.evaluate("chrome.storage.local.set({arboraAndroidFontSizeV1: 6})")
+    page.wait_for_function("document.querySelector('#fontSizeValue').textContent === '6 px'")
+    assert page.locator('#fontSizeDown').is_disabled(), f'{label}: Text size goes below 6 px'
+    page.evaluate("chrome.storage.local.set({arboraAndroidFontSizeV1: 24})")
+    page.wait_for_function("document.querySelector('#fontSizeValue').textContent === '24 px'")
+    assert page.locator('#fontSizeUp').is_disabled(), f'{label}: Text size goes above 24 px'
+    page.evaluate("chrome.storage.local.set({arboraAndroidFontSizeV1: 17})")
+    page.wait_for_function("document.querySelector('#fontSizeValue').textContent === '17 px'")
+
+    # Row spacing: 22–72 px.
+    page.evaluate("chrome.storage.local.set({arboraRowSpacingV1: 22})")
+    page.wait_for_function("document.querySelector('#rowSpacingValue').textContent === '22 px'")
+    assert page.locator('#rowSpacingDown').is_disabled(), f'{label}: Row spacing goes below 22 px'
+    page.evaluate("chrome.storage.local.set({arboraRowSpacingV1: null})")
+
     page.select_option('#treeLineStyle', 'solid')
     expect(page.locator('#treeLineExample .tree-line')).to_be_visible()
     page.select_option('#treeLineStyle', 'none')
