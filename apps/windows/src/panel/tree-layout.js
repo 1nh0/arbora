@@ -185,7 +185,13 @@ function sectionHeader(section, body, iconName, isSubheader = false) {
     header.append(image);
     header.title = section.title;
   }
-  header.append(label);
+  if (section.branches && section.url) {
+    const text = element('span', 'row-text');
+    text.append(label, element('span', 'row-path', section.url));
+    header.classList.add('duplicate-page');
+    header.title = section.title + '\n' + section.url;
+    header.append(text);
+  } else header.append(label);
   if (section.active) header.append(element('span', 'active-dot'));
   if (section.count !== undefined) header.append(element('span', 'count-pill', section.count));
   if (section.onContextMenu && (!isSubheader || section.closedWindow || section.syncedWindow)) {
@@ -276,6 +282,16 @@ export function renderTreeLayout(target, {
     treeArea.append(section);
   }
 
+  function appendBranches(parent, branches) {
+    parent.classList.add('tab-view-tree');
+    for (const branch of branches) {
+      if (branch.kind === 'window') {
+        const body = element('div');
+        for (const child of branch.children) appendItem(body, child, 1, false);
+        parent.append(sectionHeader(branch, body, 'window', true), body);
+      } else appendItem(parent, branch, 0, false);
+    }
+  }
   for (const view of views) {
     // Layout change 3 (CS8): each view is one white card headed by its own heading row, like Trees (CS7).
     const section = element('section', 'panel-section boxed-section');
@@ -284,9 +300,12 @@ export function renderTreeLayout(target, {
     if (view.groups) {
       for (const group of view.groups) {
         const rows = element('div');
-        for (const item of group.rows) rows.append(createRow(item).row);
+        if (group.branches) appendBranches(rows, group.branches);
+        else for (const item of group.rows) rows.append(createRow(item).row);
         body.append(sectionHeader(group, rows, undefined, true), rows);
       }
+    } else if (view.branches) {
+      appendBranches(body, view.branches);
     } else {
       for (const item of view.rows) body.append(createRow(item).row);
     }
