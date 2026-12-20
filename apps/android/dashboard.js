@@ -7,6 +7,7 @@
  UI.wireChoices();
  const views={tree:'logicalManager',move:'moveView',settings:'settingsPanel',sync:'syncPanel',session:'sessionView'};
  function show(view){
+   UI.maskPassphrases();
    if(!views[view])view='tree';
    for(const [name,id] of Object.entries(views))$(id).classList.toggle('hidden',name!==view);
  }
@@ -14,6 +15,7 @@
  const pages=[...document.querySelectorAll('[data-settings-section]')];
  let page=null;
  function settingsPage(name){
+   UI.maskPassphrases();
    page=pages.find(section=>section.dataset.settingsSection===name)||pages[0];
    for(const section of pages)section.classList.toggle('hidden',section!==page);
    $('settingsPanel').dataset.tab=page.dataset.settingsSection;
@@ -144,16 +146,38 @@
    new MutationObserver(paint).observe(document.querySelector('[data-release-settings]'),{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true,characterData:true});
    setting('arboraReleaseCheckHours',value=>{if(Number.isFinite(value))hours.value=String(value);paint();});
  }
- // Eye icon on every passphrase field: press to show or hide what is typed (rev.10).
- const EYE='<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
- const EYE_OFF=EYE.replace('</svg>','<path d="M3 3l18 18"/></svg>');
- for(const input of document.querySelectorAll('input[type="password"]')){
-   const wrap=document.createElement('span');wrap.className='pw-wrap';
-   input.replaceWith(wrap);wrap.append(input);
-   const eye=document.createElement('button');eye.type='button';eye.className='pw-eye';
-   const paint=()=>{const shown=input.type==='text';eye.innerHTML=shown?EYE_OFF:EYE;eye.setAttribute('aria-label',shown?'Hide passphrase':'Show passphrase');eye.setAttribute('aria-pressed',String(shown));};
-   eye.addEventListener('click',()=>{input.type=input.type==='text'?'password':'text';paint();input.focus();});
-   paint();wrap.append(eye);
+ UI.wirePassphrases();
+ {
+   const box=$('duplicateTree');
+   const save=setting('duplicateTree',value=>{box.checked=value===true;});
+   box.addEventListener('change',()=>save(box.checked));
+ }
+ {
+   const root=document.documentElement, down=$('indentDown'), up=$('indentUp'), reset=$('indentReset');
+   for(const [depth,title,symbol] of [[0,'Work','tree'],[1,'Projects','folder'],[2,'Vivaldi Forum','page']]){
+     $('indentExample').append(UI.row({title,symbol,depth}));
+   }
+   let custom=null;
+   const automatic=()=>parseFloat(getComputedStyle(document.body).fontSize)*1.18;
+   function paint(){
+     if(custom===null)root.style.removeProperty('--tree-indent');
+     else root.style.setProperty('--tree-indent',custom+'px');
+     const px=custom??automatic();
+     $('indentValue').textContent=Math.round(px)+' px';
+     $('indentNote').textContent=custom===null?'Automatic':'Per level';
+     down.disabled=px<=4;up.disabled=px>=32;reset.disabled=custom===null;
+   }
+   const save=setting('arboraTreeIndentV1',v=>{
+     custom=Number.isInteger(v)&&v>=4&&v<=32?v:null;
+     paint();
+   });
+   function change(value){ custom=value;paint();save(value); }
+   down.addEventListener('click',()=>change(Math.max(4,Math.round(custom??automatic())-2)));
+   up.addEventListener('click',()=>change(Math.min(32,Math.round(custom??automatic())+2)));
+   reset.addEventListener('click',()=>change(null));
+   chrome.storage.onChanged?.addListener((changes,area)=>{
+     if(area==='local' && changes.arboraAndroidFontSizeV1 && custom===null)requestAnimationFrame(paint);
+   });
  }
  settingsPage('list');
  show('tree');

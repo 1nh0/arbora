@@ -24,10 +24,12 @@
     });
   });
   /** go: the label of the main button, or null for none. */
+  globalThis.ArboraUI?.wirePassphrases();
   function say(text, {go = null, choose = false, form = false, title} = {}) {
     if (title) $('accessTitle').textContent = title;
     $('accessText').textContent = text;
     $('accessGo').textContent = go || '';
+    globalThis.ArboraUI?.maskPassphrases();
     show('accessGo', Boolean(go)); show('accessChoose', choose); show('accessForm', form);
   }
 

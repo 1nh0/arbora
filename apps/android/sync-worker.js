@@ -167,6 +167,8 @@
     },
     CONNECT: ({id, values}) => getEngine().connect(id, values),
     UNLOCK: ({passphrase}) => getEngine().enterPassphrase(passphrase),
+    LIST_FILES: () => getEngine().listFiles(),
+    DELETE_FILES: ({connectionId, files}) => getEngine().deleteFiles(connectionId, files),
     DISCONNECT: ({remove}) => getEngine().disconnect(remove === true),
     RENAME: ({name}) => getEngine().setDeviceName(name),
     SET_SOURCE: ({source}) => getEngine().setSource(source),

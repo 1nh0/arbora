@@ -533,6 +533,39 @@ ManagerTreeUI.mount=function(options={}){
   }
   // AD6: Duplicate Tabs, like Windows DU: saved tabs with the same page (same address, ?query included,
   // and the same title). Shown only when there are duplicates.
+  let duplicateTree = false;
+  // Use original tab and folder objects so icon settings, order and actions match My Trees.
+  function duplicateBranch(box, s, group, folders) {
+    const first = group[0], key = 'duplicate:' + first.id;
+    const expanded = isExpanded(key);
+    box.append(UI.row({title:first.title || tabLabel(first), note:first.url, count:group.length,
+      depth:1, open:expanded, images:[UI.faviconUrl(first.url)], cls:'holder',
+      onTap:()=>{ setExpanded(key, !expanded); renderTree(); }}));
+    if (!expanded) return;
+    const members = new Map(), counts = new Map();
+    for (const tab of group) {
+      if (!members.has(tab.folderId)) members.set(tab.folderId, []);
+      members.get(tab.folderId).push(tab);
+      for (let f = folders.get(tab.folderId); f; f = folders.get(f.parentId)) {
+        counts.set(f.id, (counts.get(f.id) || 0) + 1);
+      }
+    }
+    function branch(folder, depth) {
+      const closedKey = key + ':collapsed:' + folder.id;
+      const open = !isExpanded(closedKey), tree = folder.type !== 'folder';
+      box.append(UI.row({title:folder.name, ...folderIcon(s, folder), depth, open, count:counts.get(folder.id),
+        cls:'holder', bold:tree ? isBold(s,folder) : null, italic:tree && isItalic(s,folder),
+        onTap:()=>{ setExpanded(closedKey, open); renderTree(); }}));
+      if (!open) return;
+      const children = childFolders(s, folder.id).filter(f => counts.has(f.id));
+      const tabs = (members.get(folder.id) || []).sort(byOrder);
+      for (const item of folderItems(s, folder, children, tabs)) {
+        if (item.type) branch(item, depth + 1);
+        else box.append(renderTab(item, depth + 1, {menu:()=>duplicateMenu(item, group)}));
+      }
+    }
+    for (const tree of childFolders(s, null)) if (counts.has(tree.id)) branch(tree, 2);
+  }
   function renderDuplicates(container, s) {
     const groups = new Map();
     for (const tab of s.activeTabs) {
@@ -546,6 +579,11 @@ ManagerTreeUI.mount=function(options={}){
     const box = create('div'); box.id = 'managerDuplicateTabs';
     container.append(box);
     if (!section(box, 'duplicates', 'Duplicate Tabs', 'dup', dupes.reduce((n, g) => n + g.length, 0))) return;
+    if (duplicateTree) {
+      const folders = new Map(s.folders.map(folder => [folder.id, folder]));
+      for (const group of dupes) duplicateBranch(box, s, group, folders);
+      return;
+    }
     for (const group of dupes) for (const tab of group) {
       const folder = s.folders.find(f => f.id === tab.folderId);
       box.append(renderTab(tab, 1, {note: folder ? folderLabel(s, folder, ' › ') : '', menu: () => duplicateMenu(tab, group)}));
@@ -1119,7 +1157,7 @@ ManagerTreeUI.mount=function(options={}){
     void refresh({preserveSelection: true});
   });
   // Preferences that change how the Tree looks or reacts.
-  const PREFERENCES = {[faviconPref]: v => { folderFavicons = v === true; }, [customIconPref]: v => { customFolderIcons = v === true; },
+  const PREFERENCES = {duplicateTree: v => { duplicateTree = v === true; }, [faviconPref]: v => { folderFavicons = v === true; }, [customIconPref]: v => { customFolderIcons = v === true; },
     [CLOSED_SHOWN_KEY]: v => { closedShown = v; }, [TAP_ACTION_KEY]: v => { tapSelects = v === 'select'; state.pickedClosed = null; }};
   chrome.storage.local.get(Object.keys(PREFERENCES)).then(values => {
     for (const [key, set] of Object.entries(PREFERENCES)) set(values[key]);
