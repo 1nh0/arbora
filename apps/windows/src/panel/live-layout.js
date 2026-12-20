@@ -21,6 +21,19 @@ export function presentLiveState({ windows, closed, viewExpanded, treeNameBoldDe
   const { currentWindow, focusedWindow, handlers, action, filtered, highlight } = context;
   const windowNames = context.windowNames ?? windowTitles(windows);
 
+  function decorate(node) {
+    const enabled = node.kind === 'tree' || (node.iconMode === 'custom'
+      ? context.folderIconPreferences?.arboraCustomFolderIcons : context.folderIconPreferences?.arboraFolderFavicons);
+    const icon = enabled && (node.folderFavicon
+      ? { type: 'image', mime: 'image/png', data: node.folderFavicon } : icons.get(node.iconId));
+    return {
+      kind: node.kind, color: node.color, title: node.name, icon, highlight: highlight?.(node),
+      ...(node.kind === 'tree' && { nameFontWeight: node.nameFontWeight === 'bold' ||
+        ((node.nameFontWeight ?? 'default') === 'default' && treeNameBoldDefault) ? 'bold' : 'normal',
+      nameSlant: node.nameFontStyle === 'italic' || ((node.nameFontStyle ?? 'default') === 'default' && treeNameItalicDefault) ? 'italic' : 'normal' }),
+    };
+  }
+
   function present(node, activeId, live = true) {
     if (node.kind === 'tab') return presentTab(node, activeId, live, context);
     const children = node.children.map((child) => present(child, activeId, live));
@@ -28,15 +41,8 @@ export function presentLiveState({ windows, closed, viewExpanded, treeNameBoldDe
     // tab in its subfolders when collapsed.
     const total = children.reduce((sum, child) => sum + (child.kind === 'tab' ? 1 : child.total), 0);
     const own = children.filter((child) => child.kind === 'tab').length;
-    const enabled = node.kind === 'tree' || (node.iconMode === 'custom'
-      ? context.folderIconPreferences?.arboraCustomFolderIcons : context.folderIconPreferences?.arboraFolderFavicons);
-    const icon = enabled && (node.folderFavicon
-      ? { type: 'image', mime: 'image/png', data: node.folderFavicon } : icons.get(node.iconId));
     return {
-      ...node, children, title: node.name, icon, highlight: highlight?.(node),
-      ...(node.kind === 'tree' && { nameFontWeight: node.nameFontWeight === 'bold' ||
-        ((node.nameFontWeight ?? 'default') === 'default' && treeNameBoldDefault) ? 'bold' : 'normal',
-      nameSlant: node.nameFontStyle === 'italic' || ((node.nameFontStyle ?? 'default') === 'default' && treeNameItalicDefault) ? 'italic' : 'normal' }),
+      ...node, children, ...decorate(node),
       total, count: node.kind === 'folder' && node.expanded ? own : total,
       activeAncestor: children.some((child) => child.active || child.activeAncestor),
       ...(live && handlers?.(node)),
@@ -57,7 +63,7 @@ export function presentLiveState({ windows, closed, viewExpanded, treeNameBoldDe
         onRename: context.renameWindow && (() => context.renameWindow(window)),
       };
     }),
-    views: presentViews(viewExpanded, context),
+    views: presentViews(viewExpanded, context, decorate),
     closed: {
       expanded: closed.expanded,
       showGroupHeaders: windowNames.size !== 1 ||
@@ -82,7 +88,7 @@ export function presentLiveState({ windows, closed, viewExpanded, treeNameBoldDe
   };
 }
 
-function presentViews(expanded, context) {
+function presentViews(expanded, context, decorate) {
   const { tabViews, viewVisibility, viewHandlers, viewMenu, action, isGroupExpanded, setGroupExpanded } = context;
   if (!tabViews) return [];
 
@@ -93,6 +99,35 @@ function presentViews(expanded, context) {
       pathText: path.join(' › '),
       ...(age !== undefined && { ageText: `${age} d` }),
     };
+  }
+
+  // Project the filtered rows onto their original ancestors. Presentation-only
+  // branches have no live item ID, drag target or editing handlers.
+  function hierarchy(view, entries, rows, scope) {
+    const roots = [], branches = new Map();
+    entries.forEach(({ ancestors }, index) => {
+      let children = roots;
+      for (const node of ancestors) {
+        let branch = branches.get(node);
+        if (!branch) {
+          const key = JSON.stringify([scope, node.kind, node.id]);
+          branch = { ...decorate(node), key, children: [], count: 0, ids: [],
+            expanded: context.filtered || (context.branchExpanded?.(key) ?? true),
+            onToggle: (open) => { if (!context.filtered) context.setBranchExpanded?.(key, open); } };
+          branches.set(node, branch);
+          children.push(branch);
+          if (view === 'hibernated' && node.kind !== 'window') {
+            branch.onContextMenu = event => context.branchMenu?.(event, branch, context.filtered);
+          }
+        }
+        branch.count++;
+        branch.ids.push(rows[index].id);
+        children = branch.children;
+      }
+      delete rows[index].pathText;
+      children.push(rows[index]);
+    });
+    return roots;
   }
 
   return Object.entries(viewTitles).flatMap(([key, title]) => {
@@ -108,8 +143,17 @@ function presentViews(expanded, context) {
       count: `${group.rows.length} ${group.rows.length === 1 ? 'tab' : 'tabs'}`,
       rows: group.rows.map((entry) => row(key, entry, group)),
     })) : undefined;
+    if (groups && context.folderIconPreferences?.duplicateTree) {
+      groups.forEach((group, i) => {
+        const source = tabViews.duplicate[i];
+        group.branches = hierarchy(key, source.rows, group.rows, ['duplicate', source.first.id]);
+        if (context.filtered) { group.expanded = true; group.onToggle = undefined; }
+      });
+    }
     const rows = groups ? groups.flatMap((group) => group.rows) : tabViews[key].map((entry) => row(key, entry));
     return [{
+      ...(key === 'hibernated' && context.folderIconPreferences?.hibernatedTree &&
+        { branches: hierarchy(key, tabViews[key], rows, key) }),
       key, title, groups, rows, expanded: expanded?.[key], count: rows.length,
       onToggle: (value) => action('expand-view', undefined, { key, expanded: value }),
       onContextMenu: viewMenu(key, rows.map(({ id }) => id)),

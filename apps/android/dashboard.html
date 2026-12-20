@@ -94,6 +94,9 @@
   <div class="row example"><i data-icon="page"></i><span class="grow">Arbora: Tab Tree Manager<small>Example of a tab at this size</small></span></div>
   <div class="row stepper"><span class="grow">Row spacing<small id="rowSpacingNote"></small></span><button id="rowSpacingDown" class="icon-button" type="button" aria-label="Rows closer together"><i data-icon="down"></i></button><output id="rowSpacingValue" aria-live="polite"></output><button id="rowSpacingUp" class="icon-button" type="button" aria-label="Rows further apart"><i data-icon="up"></i></button></div>
   <div id="rowSpacingExample" aria-hidden="true"></div>
+  <div class="row stepper"><span class="grow">Tree indentation<small id="indentNote"></small></span><button id="indentDown" class="icon-button" type="button" aria-label="Decrease indentation"><i data-icon="down"></i></button><output id="indentValue" aria-live="polite"></output><button id="indentUp" class="icon-button" type="button" aria-label="Increase indentation"><i data-icon="up"></i></button></div>
+  <div id="indentExample" aria-hidden="true"></div>
+  <button id="indentReset" type="button" class="row">Use automatic indentation</button>
   <h2>Tree names</h2>
   <label class="row switch"><span class="grow">Bold</span><input id="treeNameBoldDefault" type="checkbox" role="switch" disabled></label>
   <label class="row switch"><span class="grow">Italic</span><input id="treeNameItalicDefault" type="checkbox" role="switch" disabled></label>
@@ -109,6 +112,8 @@
   <h2>Icons</h2>
   <label class="row switch"><span class="grow">Use tab favicons for folders</span><input type="checkbox" role="switch" data-folder-icon-pref="arboraFolderFavicons"></label>
   <label class="row switch"><span class="grow">Allow custom folder icons</span><input type="checkbox" role="switch" data-folder-icon-pref="arboraCustomFolderIcons"></label>
+  <h2>Tab views</h2>
+  <label class="row switch"><span class="grow">Show duplicate tabs in tree view</span><input type="checkbox" role="switch" id="duplicateTree"></label>
   <h2>Messages</h2>
   <div class="row choice" data-columns="3"><span class="grow">Close messages after</span><select id="appearanceResultClose"><option value="0">Never</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option></select></div>
  </section>
@@ -151,6 +156,12 @@
    <p class="text">After you choose the folder, Arbora asks for your passphrase.</p>
   </div>
   <div id="syncConnected" class="hidden">
+   <details id="syncFiles">
+    <summary class="row">Manage sync files</summary>
+    <div class="form-buttons"><button id="syncFilesRefresh" type="button">Refresh</button><button id="syncFilesDelete" type="button" class="danger" disabled>Delete selected</button></div>
+    <p id="syncFilesStatus" class="text" role="status"></p>
+    <div id="syncFileList"></div>
+   </details>
    <h2>Disconnect</h2>
    <label class="row switch"><span class="grow">Also remove this phone’s tabs from the sync folder</span><input id="syncRemoveOwn" type="checkbox" role="switch" checked></label>
    <button id="syncDisconnect" type="button" class="row danger"><i data-icon="x"></i><span class="grow">Disconnect</span></button>

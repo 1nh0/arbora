@@ -3,6 +3,7 @@
 'use strict';
 (() => {
   const PATHS = {
+    eye: 'M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
     search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l5 5', back: 'M15 5l-7 7 7 7', right: 'M9 6l6 6-6 6', down2: 'M6 9l6 6 6-6',
     folder: 'M3 6h6l2 3h10v10H3z', page: 'M6 3h8l4 4v14H6zM14 3v4h4', closed: 'M4 12a8 8 0 1 0 3-6M4 4v4h4M12 8v4l3 2',
     plus: 'M12 5v14M5 12h14', sub: 'M3 6h6l2 3h10v10H3zM12 11.5v5M9.5 14h5',
@@ -248,6 +249,34 @@
   function paintIcons(root = document) {
     for (const spot of root.querySelectorAll('i[data-icon]')) spot.replaceWith(icon(spot.dataset.icon));
   }
-  globalThis.ArboraUI = {icon, create, row, faviconUrl, iconButton, sheet, confirm, editRow, inline, wireChoices, setChoice, paintIcons,
+  function wirePassphrases() {
+    for (const input of document.querySelectorAll('input[type="password"]')) {
+      if (input.closest('.pw-wrap')) continue;
+      const wrap = create('span', 'pw-wrap');
+      const eye = iconButton('eye', 'Show passphrase', 'pw-eye');
+      input.replaceWith(wrap);
+      wrap.append(input, eye);
+      function show(visible) {
+        input.type = visible ? 'text' : 'password';
+        const svg = icon('eye');
+        if (visible) {
+          const slash = document.createElementNS(NS, 'path');
+          slash.setAttribute('d', 'M3 3l18 18');
+          svg.append(slash);
+        }
+        eye.replaceChildren(svg);
+        eye.setAttribute('aria-label', visible ? 'Hide passphrase' : 'Show passphrase');
+        eye.setAttribute('aria-pressed', String(visible));
+      }
+      eye.addEventListener('click', () => { show(input.type === 'password'); input.focus(); });
+      input.form?.addEventListener('submit', () => show(false));
+      input.addEventListener('mask-passphrase', () => show(false));
+      show(false);
+    }
+  }
+  function maskPassphrases() {
+    for (const field of document.querySelectorAll('.pw-wrap input[type="text"]')) field.dispatchEvent(new Event('mask-passphrase'));
+  }
+  globalThis.ArboraUI = {wirePassphrases, maskPassphrases, icon, create, row, faviconUrl, iconButton, sheet, confirm, editRow, inline, wireChoices, setChoice, paintIcons,
     get open() { return Boolean(current); }};
 })();

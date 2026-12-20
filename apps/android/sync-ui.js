@@ -470,6 +470,67 @@
     try { updateLost(await send('STATUS')); } catch (_) { /* the worker is starting; next time */ }
   }
 
+  let filesVersion = 0;
+  const modified = file => file.modified == null ? 'Date unavailable' : new Date(file.modified).toLocaleString();
+  async function refreshFiles() {
+    const version = ++filesVersion;
+    const list = $('syncFileList'), remove = $('syncFilesDelete');
+    const status = message => text('syncFilesStatus', message);
+    const selected = new Set();
+    list.replaceChildren();
+    remove.disabled = true;
+    remove.onclick = null;
+    remove.textContent = 'Delete selected';
+    if (!$('syncFiles').open) return;
+    if (accessLost()) { status('Restore folder access with Fix, then refresh.'); return; }
+    status('Reading sync files…');
+    try {
+      const result = await send('LIST_FILES');
+      if (version !== filesVersion) return;
+      if (!result?.files?.length) { status('No sync files found.'); return; }
+      status('');
+      const {connectionId, files} = result;
+      async function confirmDelete(items) {
+        const labels = items.map(f => [f.name || f.reason, f.filename, modified(f)].join(' · '));
+        const ok = await UI.confirm({title: items.length === 1 ? 'Delete sync file?' : 'Delete ' + items.length + ' sync files?',
+          text: labels.join('\n') + '\n\nSynced tabs disappear from other devices. Local tabs and saved sessions stay intact. Connected devices may recreate their files.',
+          accept:'Delete', icon:'trash', danger:true});
+        if (!ok) return;
+        let failure;
+        try {
+          await send('DELETE_FILES', {connectionId, files:items.map(({filename, revision, digest}) => ({filename, revision, digest}))});
+        } catch (error) { failure = error.message; }
+        await refreshFiles();
+        if (failure) status(failure);
+        void refresh();
+      }
+      remove.onclick = () => void confirmDelete([...selected]);
+      for (const file of files) {
+        const row = element('div', 'row');
+        const label = element('label', 'grow', file.own ? lastView.device.deviceName + ' · This device' : file.name || 'Unknown device');
+        label.append(element('small', '', file.filename));
+        const relative = file.modified == null ? '' : ' · ' + ago(new Date(file.modified).toISOString());
+        label.append(element('small', '', modified(file) + relative));
+        if (file.reason) label.append(element('small', 'warn', file.reason));
+        if (!file.own && file.revision && file.digest) {
+          const check = element('input');
+          check.type = 'checkbox';
+          check.id = 'sync-select-' + file.filename;
+          label.htmlFor = check.id;
+          check.addEventListener('change', () => {
+            if (check.checked) selected.add(file); else selected.delete(file);
+            remove.disabled = !selected.size;
+            remove.textContent = selected.size ? 'Delete selected (' + selected.size + ')' : 'Delete selected';
+          });
+          const del = UI.iconButton('trash', 'Delete ' + file.filename, 'icon-button danger');
+          del.addEventListener('click', () => void confirmDelete([file]));
+          row.append(check, label, del);
+        } else row.append(label);
+        list.append(row);
+      }
+    } catch (error) { if (version === filesVersion) status(error.message); }
+  }
+
   function renderStatus(view) {
     updateLost(view);
     renderSource(view);
@@ -477,6 +538,7 @@
     show('syncConnect', !connected && !pending);
     show('syncPassphraseForm', Boolean(pending) || Boolean(connected && view.reset));
     show('syncConnected', connected);
+    if (!connected) $('syncFiles').open = false;
     show('syncActions', connected);
     show('syncLive', Boolean(connected && !view.unavailable));
     if (!connected) text('syncDetails', '');
@@ -510,6 +572,7 @@
   }
 
   function configurePassphrase(mode, message) {
+    UI.maskPassphrases?.();
     const create = mode === 'setup';
     text('syncPassphraseText', message || (create ? 'Create a passphrase for your sync files.' : 'Enter your Arbora passphrase.'));
     show('syncRepeatLabel', create);
@@ -672,6 +735,7 @@
       await loadCollapsed();
       renderStatus(view);
       renderDevices(view);
+      if ($('syncFiles').open && (!view.connected || view.unavailable || recovery || manual)) void refreshFiles();
       if (source === 'refresh-now') {
         const outcomes = {written:'Sync complete. Local tabs uploaded.', unchanged:'Sync complete. Local tabs unchanged.', scheduled:'Remote check complete. Local upload scheduled (once-per-minute limit).', unreachable: popup ? 'Sync folder unavailable. Tap Fix.' : 'Sync folder unavailable. Choose the same folder again.', failed:'Remote check succeeded, but local upload failed. Try Refresh now again.', 'key-pending':'Sync is waiting for encryption access.', 'not-connected':'Choose a sync folder first.'};
         if (view.manualUpload && outcomes[view.manualUpload]) text('syncManualResult', outcomes[view.manualUpload]);
@@ -746,6 +810,8 @@
   function start() {
     if (started) return;
     started = true;
+    $('syncFiles').addEventListener('toggle', refreshFiles);
+    $('syncFilesRefresh').addEventListener('click', refreshFiles);
     const input = $('syncedSearch');
     input.addEventListener('input', () => {
       find = input.value.trim().toLowerCase();

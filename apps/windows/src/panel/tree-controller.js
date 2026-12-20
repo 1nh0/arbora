@@ -108,6 +108,33 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
   let views = normalizeViewVisibility();
   // Layout CS7: the Trees heading's expanded state, one for all panels, kept in storage ('treesExpanded').
   let treesExpanded = false;
+  const branchMemory = new Map();
+  const branchPrefix = 'arboraViewBranchV1:';
+  function branchExpanded(key) {
+    if (!incognito) try { return localStorage.getItem(branchPrefix + key) !== '0'; } catch {}
+    return branchMemory.get(key) ?? true;
+  }
+  function setBranchExpanded(key, open) {
+    branchMemory.set(key, open);
+    if (!incognito) try { localStorage.setItem(branchPrefix + key, open ? '1' : '0'); } catch {}
+  }
+  function branchMenu(event, branch, filtered) {
+    const count = branch.ids.length;
+    function expand(open) {
+      function visit(node) {
+        if (node.kind === 'tab') return;
+        setBranchExpanded(node.key, open);
+        node.children.forEach(visit);
+      }
+      visit(branch);
+      render();
+    }
+    showContextMenu(event, [
+      { label: 'Wake ' + count + (count === 1 ? ' Tab' : ' Tabs'), run: () => wakeTabs(branch.ids) },
+      { label: 'Expand All', run: filtered ? undefined : () => expand(true) },
+      { label: 'Collapse All', run: filtered ? undefined : () => expand(false) },
+    ]);
+  }
   const groupExpansion = new Map();
   const groupPrefix = 'arboraDuplicateExpandedV1:';
   const isGroupExpanded = key => {
@@ -119,7 +146,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
     if (!incognito) try { localStorage.setItem(groupPrefix + key,expanded?'1':'0'); } catch { /* page only */ }
   };
   window.addEventListener('storage', event => {
-    if (!incognito && event.key?.startsWith(groupPrefix)) render();
+    if (!incognito && (event.key?.startsWith(groupPrefix) || event.key?.startsWith(branchPrefix))) render();
   });
   let { inactiveDays } = normalizePreferences();
   let inactiveTimer;
@@ -913,6 +940,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
       const context = {
         currentWindow, focusedWindow, hibernated, tabDisplay, handlers, action: send, windowNames, folderIconPreferences,
         windowMenu: windowMenuHandler, renameWindow, closedMenu: closedMenuHandler, closedHandlers, closedWindowHandlers,
+        branchExpanded, setBranchExpanded, branchMenu,
         tabViews, viewVisibility: views, viewHandlers: handlers, viewMenu, isGroupExpanded, setGroupExpanded,
       };
       const synced = await buildSyncedView(query);
@@ -1306,7 +1334,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
   }, () => {});
   if (!incognito) chrome.extension.isAllowedIncognitoAccess?.().then((allowed) => { allowPrivate = allowed; }, () => {});
   if (!incognito) watchPreferences((values, keys) => {
-    if (!keys.some((key) => key === 'arboraFolderFavicons' || key === 'arboraCustomFolderIcons')) return;
+    if (!keys.some((key) => ['arboraFolderFavicons', 'arboraCustomFolderIcons', 'duplicateTree', 'hibernatedTree'].includes(key))) return;
     folderIconPreferences = values;
     render();
   }).catch(() => {});

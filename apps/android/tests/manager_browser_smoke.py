@@ -132,6 +132,20 @@ def check_appearance(page, label):
     page.select_option('#appearanceTheme', 'light')
     page.wait_for_function("document.documentElement.dataset.theme === 'light'")
 
+    expect(page.locator('#indentNote')).to_have_text('Automatic')
+    page.click('#indentUp')
+    expect(page.locator('#indentValue')).to_have_text('22 px')
+    pads = page.locator('#indentExample .row-main').evaluate_all(
+        'rows => rows.map(row => parseFloat(getComputedStyle(row).paddingLeft))')
+    assert len(pads) == 3 and abs(pads[1] - pads[0] - 22) < 0.1
+    page.click('#indentReset')
+    expect(page.locator('#indentNote')).to_have_text('Automatic')
+    expect(page.locator('#duplicateTree')).not_to_be_checked()
+    page.check('#duplicateTree')
+    page.wait_for_function("async () => (await chrome.storage.local.get('duplicateTree')).duplicateTree === true")
+    page.uncheck('#duplicateTree')
+    page.wait_for_function("async () => (await chrome.storage.local.get('duplicateTree')).duplicateTree === false")
+
     before = page.inner_text('#rowSpacingValue')
     for _ in range(2):
         page.click('#rowSpacingDown')
@@ -166,6 +180,24 @@ def check_appearance(page, label):
     page.select_option('#treeLineStyle', 'none')
 
 
+def check_passphrases(page):
+    # Exercise the inputs without connecting a folder or submitting any credentials.
+    assert page.evaluate("""() => {
+        const fields = [...document.querySelectorAll('.pw-wrap input')];
+        if (fields.length !== 2 || fields.some(f => f.type !== 'password')) return false;
+        for (const field of fields) {
+            const eye = field.parentElement.querySelector('.pw-eye');
+            field.value = 'synthetic';
+            eye.click();
+            if (field.type !== 'text' || fields.some(f => f !== field && f.type !== 'password')) return false;
+            ArboraUI.maskPassphrases();
+            if (field.type !== 'password' || field.value !== 'synthetic' || eye.getAttribute('aria-pressed') !== 'false') return false;
+            field.value = '';
+        }
+        return true;
+    }""")
+
+
 def main():
     base = start_server()
     profile = tempfile.mkdtemp()
@@ -192,6 +224,11 @@ def main():
             expect(full.locator('.tree-row', has_text='Work P')).to_have_count(1)
             check_tree_work(full, 'Dashboard', 'F')
             check_appearance(full, 'full')
+            check_passphrases(full)
+            access = context.new_page()
+            access.goto(f'chrome-extension://{eid}/access.html?do=choose')
+            check_passphrases(access)
+            access.close()
             shot(full, 'full')
 
             # Same Settings pages in both (see the Android pop-up and Full differences list).

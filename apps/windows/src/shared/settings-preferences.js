@@ -24,6 +24,8 @@ const integer = (min, max = Number.MAX_SAFE_INTEGER) =>
   (value) => Number.isSafeInteger(value) && value >= min && value <= max;
 
 const definitions = {
+  duplicateTree: [false, oneOf(true, false)],
+  hibernatedTree: [false, oneOf(true, false)],
   arboraFolderFavicons: [false, oneOf(true, false)],
   arboraCustomFolderIcons: [false, oneOf(true, false)],
   activeDot: ['always', oneOf('always', 'collapsed')],

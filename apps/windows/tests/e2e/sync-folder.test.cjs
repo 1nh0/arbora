@@ -238,7 +238,7 @@ browserTest('SYNC-F01–F05, F07–F16: two Chromium installs share one real syn
         const sync = a.settings.getByRole('tabpanel', { name: 'Sync', exact: true });
         await sync.getByRole('button', { name: 'Use a sync folder' }).waitFor();
         assert.equal(await settingsTab(a.settings, 'Sync').getAttribute('aria-selected'), 'true');
-        assert.deepEqual(await sync.locator('.setting h2').allTextContents(), ['Sync location', 'This device', 'Other devices']);
+        assert.deepEqual(await sync.locator('.setting h2').allTextContents(), ['Sync location', 'This device', 'Manage sync files']);
         assert.equal(await sync.locator('.setting').first().evaluate((node) =>
           getComputedStyle(node).backgroundColor === getComputedStyle(node.parentElement.previousElementSibling.querySelector('.setting')).backgroundColor), true);
         for (const label of ['Connect Google Drive', 'Connect OneDrive']) {
@@ -896,15 +896,18 @@ browserTest('SYNC-F01–F05, F07–F16: two Chromium installs share one real syn
           const row = b.settings.locator('.sync-devices li').filter({ has: remove });
           assert.equal(await row.locator('svg').count(), 1);
           assert.equal(await row.locator('strong').evaluate((node) => getComputedStyle(node).fontWeight), '600');
-          assert.equal(await row.getByText('updated 12 days ago', { exact: true }).count(), 1);
+          assert.ok((await row.textContent()).includes(filename));
+          assert.equal(await row.locator('time').count(), 1);
+          assert.equal(await row.getByRole('checkbox').count(), 1);
           assert.equal(await remove.evaluate((node) => getComputedStyle(node).color), 'rgb(198, 40, 40)');
           const question = `Remove "${name}" from sync?`;
           const confirmation = b.settings.getByRole('dialog', { name: question, exact: true });
           await remove.click();
           await confirmation.waitFor();
           assert.equal(await confirmation.locator('h2').textContent(), question);
-          assert.equal(await confirmation.locator('p').textContent(),
-            "Its tabs will no longer show on your other devices. If it's still connected, it will appear again the next time it syncs.");
+          const explanation = await confirmation.locator('p').textContent();
+          assert.ok(explanation.includes(filename));
+          assert.match(explanation, /Connected devices may recreate/);
           assert.equal(await confirmation.getByRole('button', { name: 'Remove' }).evaluate((node) =>
             getComputedStyle(node).backgroundColor), 'rgb(198, 40, 40)');
           await confirmation.getByRole('button', { name: 'Cancel' }).click();

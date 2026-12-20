@@ -40,7 +40,11 @@ const sectionMarkup = `
     <p data-sync-filename-row hidden>Sync file name <span data-sync-filename></span></p>
   </section>
   <section class="setting">
-    <h2>Other devices</h2>
+    <h2>Manage sync files</h2>
+    <div class="control" data-sync-file-actions hidden>
+      <button type="button" data-sync-refresh-files>Refresh</button>
+      <button type="button" class="sync-remove" data-sync-delete-files disabled>Delete selected</button>
+    </div>
     <p class="sync-muted" data-sync-empty>No other devices yet. Connect Arbora on another device to see its tabs here.</p>
     <ul class="sync-devices" data-sync-devices hidden></ul>
   </section>`;
@@ -95,44 +99,69 @@ export async function mountSyncFolderSettings(container, { showError, refreshSes
     element.textContent = text ?? '';
   }
 
-  function renderDevices(devices, id) {
-    const list = find('devices');
-    const signature = JSON.stringify([id, devices]);
+  function renderDevices(files, id, ownName) {
+    const list = find('devices'), bulk = find('delete-files');
+    const signature = JSON.stringify([id, files, ownName]);
     if (renderedDevices === signature) {
       for (const time of list.querySelectorAll('time')) time.textContent = updatedSince(time.dateTime);
       return;
     }
     renderedDevices = signature;
     list.replaceChildren();
-    list.hidden = !devices.length;
-    find('empty').hidden = Boolean(devices.length);
-    for (const device of devices) {
+    list.hidden = !files.length;
+    find('empty').hidden = files.some(file => !file.own);
+    const selected = new Set();
+    const modified = file => file.modified == null ? 'Date unavailable' : new Date(file.modified).toLocaleString();
+    async function removeFiles(items) {
+      const names = items.map(file => [file.name || file.reason, file.filename, modified(file)].join(' · '));
+      const title = items.length === 1 ? 'Remove "' + (items[0].name || items[0].filename) + '" from sync?' :
+        'Remove ' + items.length + ' sync files?';
+      if (!await confirmAction({title, action:'Remove', destructive:true,
+        text: names.join('\n') + '\n\nSynced tabs disappear from other devices. Local tabs and saved sessions stay intact. Connected devices may recreate their files.'})) return;
+      try {
+        await syncRequest('sync-delete-files', {connectionId:id, files:items.map(({filename, revision, digest}) => ({filename, revision, digest}))});
+      } finally { await refresh(); }
+    }
+    bulk.disabled = true;
+    bulk.textContent = 'Delete selected';
+    bulk.onclick = () => removeFiles([...selected]).catch(error => showError(error.message));
+    for (const file of files) {
       const row = document.createElement('li');
       const icon = document.createElement('span');
-      drawIcon(icon, device.platform === 'android' ? 'phone' : 'monitor');
+      drawIcon(icon, file.platform === 'android' ? 'phone' : 'monitor');
       const label = document.createElement('span');
       const name = document.createElement('strong');
-      name.textContent = device.name ?? device.filename;
-      label.append(name);
-      if (device.disambiguator) label.append(` (${device.disambiguator})`);
-      const description = document.createElement(device.updated ? 'time' : 'span');
+      name.textContent = file.own ? ownName + ' · This device' : file.name || 'Unknown device';
+      label.append(name, document.createElement('br'), file.filename);
+      const description = document.createElement('span');
       description.className = 'sync-muted';
-      description.textContent = device.reason ?? (device.updated ? updatedSince(device.updated) : 'Passphrase needed');
-      if (device.updated) description.dateTime = device.updated;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'sync-link sync-remove';
-      remove.textContent = 'Remove';
-      remove.setAttribute('aria-label', 'Remove ' + name.textContent);
-      bind(remove, async () => {
-        if (await confirmAction({
-          title: `Remove "${name.textContent}" from sync?`,
-          text: "Its tabs will no longer show on your other devices. If it's still connected, it will appear again the next time it syncs.",
-          action: 'Remove',
-          destructive: true,
-        })) await syncRequest('sync-remove-device', { filename: device.filename, connectionId: id });
-      });
-      row.append(icon, label, description, remove);
+      description.append(modified(file));
+      if (file.modified != null) {
+        const time = document.createElement('time');
+        time.dateTime = new Date(file.modified).toISOString();
+        time.textContent = updatedSince(time.dateTime);
+        description.append(' · ', time);
+      }
+      if (file.reason) description.append(' · ', file.reason);
+      row.append(icon, label, description);
+      if (!file.own && file.revision && file.digest) {
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.setAttribute('aria-label', 'Select ' + file.filename);
+        check.addEventListener('change', () => {
+          if (check.checked) selected.add(file); else selected.delete(file);
+          bulk.disabled = !selected.size;
+          bulk.textContent = selected.size ? 'Delete selected (' + selected.size + ')' : 'Delete selected';
+        });
+        row.prepend(check);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'sync-link sync-remove';
+        remove.textContent = 'Remove';
+        remove.setAttribute('aria-label', 'Remove ' + (file.name || file.filename));
+        remove.onclick = () => removeFiles([file]).catch(error => showError(error.message));
+        row.append(remove);
+      }
       list.append(row);
     }
   }
@@ -168,7 +197,19 @@ export async function mountSyncFolderSettings(container, { showError, refreshSes
       const differentFilename = state.filename && state.filename !== deviceId + '.arbora';
       find('filename-row').hidden = !differentFilename;
       find('filename').textContent = differentFilename ? state.filename : '';
-      renderDevices(state.devices ?? [], state.connectionId);
+      find('file-actions').hidden = !connection || unavailable;
+      if (connection && !unavailable) {
+        let inventory;
+        try { inventory = await syncRequest('sync-list-files'); }
+        catch (error) {
+          if (version !== refreshVersion) return;
+          renderDevices([], null, deviceName);
+          find('empty').hidden = true;
+          throw error;
+        }
+        if (version !== refreshVersion) return;
+        renderDevices(inventory?.files ?? [], inventory?.connectionId, deviceName);
+      } else renderDevices([], null, deviceName);
       if (state.notice && takeNotice) showNotice(state.notice);
       if (!state.connected) find('notice').hidden = true;
       show('failure', state.failure && `${new Date(state.failure.time).toLocaleString()} · ${state.failure.reason}`);
@@ -189,6 +230,7 @@ export async function mountSyncFolderSettings(container, { showError, refreshSes
     });
   }
 
+  bind(find('refresh-files'), () => syncRequest('sync-recheck'));
   bind(find('pick'), async () => {
     const directory = await chooseSyncDirectory();
     await validateSyncDirectory(directory, (await sessionConfiguration()).directory);

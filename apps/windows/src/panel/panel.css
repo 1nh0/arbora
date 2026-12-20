@@ -577,6 +577,9 @@ mark.search-hit { background: #fff3a0; color: #1a1a1a; border-radius: 2px; }
 .search-list .row, .view-card .row { height: 40px; }
 /* Sync look: device cards hold normal Tree rows, 28 px, like the Trees inside the Trees card. */
 .synced-section .view-card .row { height: calc(24px + var(--density-gap)); }
+.tab-view-tree .row { height: calc(24px + var(--density-gap)); }
+.boxed-section .section-subheader.duplicate-page { height: auto; min-height: 40px; }
+.duplicate-page .row-text { text-align: left; }
 .view-card { display: block; }
 .view-card .section-subheader .section-title { flex: 1; }
 .row-text { flex: 1; min-width: 0; display: grid; }

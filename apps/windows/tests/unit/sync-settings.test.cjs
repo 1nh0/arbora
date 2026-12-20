@@ -72,3 +72,32 @@ test('SYNC-S03: timestamps show local time and mark missing and same-day values'
   const yesterday = new Date(2026, 10, 30, 14, 5);
   assert.equal(syncTimestamp(yesterday.valueOf(), today), yesterday.toLocaleDateString() + ' 14:05');
 });
+
+test('sync file manager checks the full selection and protects this device, key and changed files', async () => {
+  const {createSyncEngine} = await import('../../src/sync/sync-engine.js');
+  const own='aaaa.arbora', other='aaaa_2.arbora', old='bbbb.arbora', key='key.arbora-key';
+  const entries=new Map([own,other,old,key,'notes.txt'].map(name=>[name,
+    {kind:'file',file:{lastModified:123},revision:'123:4',text:'test'}]));
+  let cache=new Map([[other,{}],[old,{}]]);
+  const engine=createSyncEngine({
+    openStorage:()=>({connection:()=>({id:'here',filename:own}), downloads:()=>new Map(cache),
+      saveDownloads:next=>{cache=next;},close(){}}),
+    openSessions:()=>({syncContext:()=>({}),close(){}}),
+    openLocation:()=>({list:()=>new Map(entries),read:entry=>entry.text,delete:name=>entries.delete(name)})
+  });
+  const {files}=await engine.listFiles();
+  assert.deepEqual(files.map(f=>f.filename),[own,other,old]);
+  assert.equal(files[0].own,true);
+  assert.equal(files[1].modified,123);
+  assert.ok(files[1].reason);
+  await assert.rejects(engine.deleteFiles('old',files.slice(1)));
+  for (const filename of [own,key,'notes.txt','../'+old]) {
+    await assert.rejects(engine.deleteFiles('here',[files[1],{...files[2],filename}]));
+  }
+  entries.get(old).text='edit';
+  await assert.rejects(engine.deleteFiles('here',files.slice(1)));
+  assert.ok(entries.has(other));
+  await engine.deleteFiles('here',(await engine.listFiles()).files.slice(1));
+  assert.deepEqual([...entries.keys()],[own,key,'notes.txt']);
+  assert.equal(cache.size,0);
+});

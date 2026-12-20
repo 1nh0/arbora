@@ -79,6 +79,8 @@ export function startSync(snapshot) {
       await engine.enterPassphrase(passphrase);
       if (panels.size) void engine.check().catch(ignore);
     },
+    'sync-list-files': () => engine.listFiles(),
+    'sync-delete-files': ({ connectionId, files }) => withSyncConnectionLock(() => engine.deleteFiles(connectionId, files)),
     'sync-recheck': () => engine.check(),
     'sync-change-passphrase': ({ values }) => engine.rotate('changePassphrase', values),
     'sync-reset-encryption': ({ values }) => engine.rotate('resetEncryption', values),
