@@ -331,6 +331,68 @@ export function createSyncEngine({
     return { connected: true };
   }
 
+  // File management reads the actual directory, including files not yet in the download cache.
+  async function listFiles(connection, credential) {
+    if (!connection) return null;
+    const location = openLocation(connection.location);
+    const files = [];
+    for (const [filename, entry] of await location.list()) {
+      if (!isDeviceFile(filename) || entry.kind !== 'file') continue;
+      const own = filename.toLowerCase() === connection.filename.toLowerCase();
+      const file = { filename, own, modified: entry.file?.lastModified, revision: entry.revision };
+      files.push(file);
+      if (own) continue;
+      const text = await location.read(entry);
+      if (text == null) { file.reason = unreadableDevice; continue; }
+      file.digest = await textDigest(text);
+      try {
+        const doc = await readDeviceFile(text, credential);
+        if (doc) Object.assign(file, { name: doc.info.deviceName, platform: doc.info.platform, updated: doc.info.modified });
+        else file.reason = 'Passphrase needed';
+      } catch (error) { file.reason = deviceReason(error); }
+    }
+    files.sort((a, b) => Number(b.own) - Number(a.own) || (b.modified || 0) - (a.modified || 0));
+    return { connectionId: connection.id ?? null, files };
+  }
+
+  async function deleteFiles(storage, connection, connectionId, files) {
+    const changed = 'The sync files changed. Refresh and review your selection.';
+    if (!connection || (connection.id ?? null) !== connectionId || !Array.isArray(files) || !files.length) {
+      throw new Error(changed);
+    }
+    const location = openLocation(connection.location);
+    const entries = await location.list();
+    const selected = new Set();
+    // Check the whole selection before the first delete. The location checks the handle
+    // and revision again immediately before removing each entry.
+    for (const { filename, revision, digest } of files) {
+      const entry = entries.get(filename);
+      if (typeof filename !== 'string' || !isDeviceFile(filename) || selected.has(filename) ||
+          filename.toLowerCase() === connection.filename.toLowerCase() || entry?.kind !== 'file' ||
+          !revision || entry.revision !== revision || !digest) throw new Error(changed);
+      const text = await location.read(entry);
+      if (text == null || await textDigest(text) !== digest) throw new Error(changed);
+      selected.add(filename);
+    }
+    const downloads = await storage.downloads();
+    let removed = 0;
+    try {
+      for (const name of selected) {
+        if (!await location.delete(name, entries.get(name))) throw new Error(changed);
+        downloads.delete(name);
+        removed++;
+      }
+    } catch (error) {
+      if (removed) throw new Error('Deleted ' + removed + ' of ' + selected.size + ' files. ' + error.message);
+      throw error;
+    } finally {
+      if (removed) {
+        await storage.saveDownloads(downloads);
+        notify();
+      }
+    }
+  }
+
   async function view(storage, sessions, connection, { devices = false, takeNotice = false } = {}) {
     if (!connection) return { connected: false };
     const { credential } = await sessions.syncContext({ finishPending: false });
@@ -379,6 +441,9 @@ export function createSyncEngine({
   }
 
   return {
+    listFiles: () => run(async (storage, sessions, connection) =>
+      listFiles(connection, (await sessions.syncContext({ finishPending: false })).credential)),
+    deleteFiles: (id, files) => run((storage, sessions, connection) => deleteFiles(storage, connection, id, files)),
     prepare: () => run((storage, sessions, connection) => schedule(nextUpload(connection))),
     changed: ({ startup = false } = {}) => run(async (storage, sessions, connection) => {
       if (!connection) return;
