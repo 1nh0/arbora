@@ -36,13 +36,13 @@ export function collectTabViews(windows, {
   const byAddress = new Map();
   let nextRefresh = Infinity;
 
-  function visit(nodes, window, path) {
+  function visit(nodes, window, path, ancestors) {
     for (const node of nodes) {
       if (node.kind !== 'tab') {
-        visit(node.children, window, [...path, node.name]);
+        visit(node.children, window, [...path, node.name], [...ancestors, node]);
         continue;
       }
-      const entry = { node, path, activeId: window.active };
+      const entry = { node, path, ancestors, activeId: window.active };
       const matches = !query || nodeMatches(node, query.words, query.options);
       const key = duplicateKey(node.url, node.title);
       if (key) {
@@ -72,7 +72,8 @@ export function collectTabViews(windows, {
   }
 
   for (const window of windows) {
-    visit(window.trees, window, windowCount > 1 ? [windowNames.get(window.id)] : []);
+    const parent = { kind: 'window', id: window.id, name: windowNames?.get(window.id) };
+    visit(window.trees, window, windowCount > 1 ? [parent.name] : [], windowCount > 1 ? [parent] : []);
   }
   const duplicate = [];
   for (const [key, entries] of byAddress) {
