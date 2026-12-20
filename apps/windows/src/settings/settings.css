@@ -91,6 +91,9 @@ button.sync-remove { color: #c62828; margin-inline-start: auto; }
 :root[data-theme="dark"] button.sync-remove { color: #ff8a80; }
 .sync-devices { list-style: none; width: 100%; margin: 0; padding: 0; }
 .sync-devices li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.sync-devices li { padding-block: 6px; }
+.sync-devices li > span:nth-last-of-type(2) { min-width: 10em; flex: 1; overflow-wrap: anywhere; }
+.confirmation p { white-space: pre-line; overflow-wrap: anywhere; }
 .sync-devices strong { font-weight: 600; overflow-wrap: anywhere; }
 .sync-message {
   border: 1px solid #f0c36d;
