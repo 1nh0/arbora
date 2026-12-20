@@ -12,7 +12,7 @@ def build(check=False, out_dir=None):
     for file in REQUIRED:
         assert (SRC/file).is_file(),f'Missing Android source {file}'
     manifest=json.loads((SRC/'manifest.json').read_text(encoding='utf-8'))
-    assert manifest['version']=='0.10.3' and manifest['manifest_version']==3
+    assert manifest['version']=='0.10.8' and manifest['manifest_version']==3
     assert set(manifest['permissions'])=={'tabs','tabGroups','storage','favicon','alarms'}
     assert manifest['background']['service_worker']=='background.js'
     # Every worker import and page script must ship, or the packaged extension breaks at load.
@@ -35,7 +35,7 @@ def build(check=False, out_dir=None):
             z.writestr(info,file.read_bytes())
     with ZipFile(out) as z:
         assert set(z.namelist())==set(REQUIRED)
-        assert json.loads(z.read('manifest.json'))['version']=='0.10.3'
+        assert json.loads(z.read('manifest.json'))['version']=='0.10.8'
     print(f'Android package: {out} ({out.stat().st_size:,} bytes)')
     return out
 if __name__=='__main__':
