@@ -118,3 +118,51 @@ test('VW9 and UN3: view expansion and read marks copy into live state without a 
   assert.deepEqual(persisted.windows[0].trees[0].children, [{ ...tab, unread: false }]);
   assert.equal(persisted.windows[0].active, null);
 });
+
+test('optional tab trees merge common paths, retain identity and prune empty branches', async () => {
+  const [{collectTabViews}, model, , , , {presentLiveState}, settings] = await modules;
+  const [one, two] = [model.createWindow(), model.createWindow()];
+  const [parent, folder] = ['Parent', 'Nested'].map(name => model.createFolder(name));
+  one.trees[0].children.push(parent);
+  parent.children.push(folder);
+  const copies = Array.from({length:3}, () => model.createTab({title:'Shared', url:'https://example.test/', now:10}));
+  folder.children.push(...copies.slice(0,2));
+  two.trees[0].children.push(copies[2]);
+  const display = Object.fromEntries(copies.map(tab => [tab.id, {discarded:true}]));
+  let menuIds;
+  const collapsed = new Set();
+  function show(windows, options) {
+    const context = {windowNames:model.windowTitles(windows), tabDisplay:display};
+    const state = {...model.createLiveState(), windows};
+    return presentLiveState(state, new Map(), {...context, tabViews:collectTabViews(windows, context),
+      folderIconPreferences:settings.normalizePreferences(options), viewVisibility:settings.normalizeViewVisibility(),
+      viewHandlers:()=>({}), viewMenu:()=>{}, branchExpanded:key=>!collapsed.has(key),
+      setBranchExpanded:(key, open)=>open ? collapsed.delete(key) : collapsed.add(key),
+      branchMenu:(_,branch)=>{ menuIds=branch.ids; }}).views;
+  }
+  const opts = {duplicateTree:true, hibernatedTree:true};
+  const views = show([one,two], opts);
+  const group = views.find(v=>v.key==='duplicate').groups[0];
+  assert.deepEqual(group.branches.map(n=>n.title), ['Window 1','Window 2']);
+  const nested = group.branches[0].children[0].children[0].children[0];
+  assert.equal(nested.title, 'Nested');
+  assert.equal(nested.count, 2);
+  assert.deepEqual(nested.children.map(t=>t.id), copies.slice(0,2).map(t=>t.id));
+  assert.equal(nested.children[0].pathText, undefined);
+  assert.equal(nested.onRename, undefined);
+  const tree = show([one], opts).find(v=>v.key==='hibernated').branches[0];
+  assert.equal(tree.kind, 'tree');
+  tree.onContextMenu({});
+  assert.deepEqual(menuIds, copies.slice(0,2).map(t=>t.id));
+  tree.onToggle(false);
+  assert.equal(show([one], opts).find(v=>v.key==='hibernated').branches[0].expanded, false);
+  assert.equal(show([one], opts).find(v=>v.key==='duplicate').groups[0].branches[0].expanded, true);
+  for (const view of show([one], {}).filter(v=>['duplicate','hibernated'].includes(v.key))) {
+    assert.match(view.rows[0].pathText, /Parent › Nested/);
+  }
+  for (const tab of folder.children) display[tab.id].discarded=false;
+  assert.equal(show([one],opts).some(v=>v.key==='hibernated'), false);
+  assert.equal(folder.children.length,2);
+  folder.children.pop();
+  assert.equal(show([one],opts).some(v=>v.key==='duplicate'), false);
+});
