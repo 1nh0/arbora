@@ -472,3 +472,30 @@ test('manual sync retries a pending upload immediately after folder access recov
   assert.equal(await engine.syncNow(), 'unchanged');
   assert.equal(folder.writes.length,writes+1);
 });
+
+test('manage sync files lists actual names, validates the whole selection and removes only remote files', async () => {
+  const folder = fakeFolder(), a = phone(folder), b = phone(folder);
+  await a.join(setup);
+  await b.join({mode:'join',passphrase:PASS});
+  const own = (await a.store.connection()).filename, remote = (await b.store.connection()).filename;
+  const old = 'ffff_8.arbora';
+  folder.set(old, 'incomplete');
+  await a.engine.check();
+  const {connectionId,files} = await a.engine.listFiles();
+  assert.equal(files.length,3);
+  assert.equal(files[0].filename,own);
+  assert.ok(files[0].own);
+  const other = files.find(f=>f.filename===remote);
+  assert.equal(other.name,(await b.store.device()).deviceName);
+  assert.ok(files.find(f=>f.filename===old).reason);
+  for (const filename of [own,F.keyFilename,'../'+remote]) {
+    await assert.rejects(a.engine.deleteFiles(connectionId,[{...other,filename}]));
+  }
+  await assert.rejects(a.engine.deleteFiles('stale',[other]));
+  folder.set(old,'new version');
+  await assert.rejects(a.engine.deleteFiles(connectionId,files.slice(1)));
+  assert.ok(folder.files.has(remote));
+  await a.engine.deleteFiles(connectionId,(await a.engine.listFiles()).files.slice(1));
+  assert.deepEqual(new Set(folder.files.keys()),new Set([own,F.keyFilename]));
+  assert.equal((await a.store.downloads()).size,0);
+});
