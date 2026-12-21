@@ -80,14 +80,14 @@
           // Keep the browser's own reason (no receiver, port closed, ...) so a failure can be diagnosed.
           const reason = String(failure.message || '').trim();
           globalThis.ArboraDebug?.log('sync-no-reply', {action, type: extra.type, reason});
-          const error = new Error('Sync is not ready. Try again in a moment.' + (reason ? ' (' + reason + ')' : ''));
+          const error = new Error('Sync is not ready. Try again in a moment.');
           error.notReady = true;
           return reject(error);
         }
-        if (!response?.ok) return reject(new Error(response?.error || 'Sync failed.'));
+        if (!response?.ok) return reject(new Error(UI.userMessage(response?.error, 'Sync failed. Try again.')));
         resolve(response.value);
       });
-    } catch (error) { reject(error); }
+    } catch (error) { reject(new Error(UI.userMessage(error, 'Sync failed. Try again.'))); }
   });
 
   // A stopped or restarting worker may miss the first message: wake it with STATUS and try once more.
@@ -103,7 +103,7 @@
 
   const show = (id, visible) => $(id).classList.toggle('hidden', !visible);
   function text(id, value) { $(id).textContent = value || ''; }
-  function error(message) { text('syncError', message); show('syncError', Boolean(message)); }
+  function error(message) { text('syncError', message && UI.userMessage(message, 'Sync failed. Try again.')); show('syncError', Boolean(message)); }
 
   const ago = iso => {
     const ms = Date.now() - Date.parse(iso);
@@ -165,7 +165,7 @@
   }
 
   let restoring = false;
-  const notify = message => { text('restoreStatus', message); show('restoreNotice', Boolean(message)); };
+  const notify = message => { text('restoreStatus', message && UI.userMessage(message, 'Restore failed. Try again.')); show('restoreNotice', Boolean(message)); };
   function reportRestore(result) {
     $('restoreRetry').hidden = !result.remaining;
     const parts = [];
@@ -174,12 +174,18 @@
     if (result.openFailed) parts.push('The selected page could not be shown. Find it in your Trees.');
     if (result.review) parts.push('Vivaldi restarted. Review up to ' + result.review + ' previously unclosed tab(s) in its tab switcher.');
     if (result.remaining) parts.push(result.remaining + (result.remaining === 1 ? ' old tab still needs' : ' old tabs still need') + ' closing.');
-    notify(parts.join(' ') || 'Old tabs closed.');
+    if (result.openFailed || result.review || result.remaining) {
+      notify(parts.join(' ')); // Keep the warning and Retry together.
+      return;
+    }
+    notify('');
+    if (parts.length) globalThis.ArboraTree.status(parts.join(' '), 'auto', 'remote-restore');
+    else globalThis.ArboraDebug?.log('old-tabs-closed');
   }
 
   async function restore(selection, label, mode) {
     if (restoring) return;
-    if (globalThis.ArboraTree?.opening) { notify('Arbora is still opening tabs. Wait until it finishes, or stop it in your Trees.'); return; }
+    if (globalThis.ArboraTree?.opening) { notify('Arbora is still opening tabs. Wait until it finishes, or tap Stop in Settings › Status.'); return; }
     restoring = true;
     $('restoreRetry').hidden = true;
     let preview = null;
@@ -202,9 +208,7 @@
       // retry would then fail its token check and show an error after a restore that worked.
       const applied = await send('RESTORE', {...request, type:'apply', token:preview.token}).catch(failure => {
         if (!failure.notReady) throw failure;
-        const reason = failure.message.slice('Sync is not ready. Try again in a moment.'.length).trim();
-        throw new Error('Arbora didn’t hear back from the restore, so it may have finished. Check your Trees before restoring again.' +
-          (reason ? ' ' + reason : ''));
+        throw new Error('Arbora didn’t hear back from the restore, so it may have finished. Check your Trees before restoring again.');
       });
       globalThis.ArboraDebug?.log('restore-dialog-apply-ok', applied);
       reportRestore(applied);
@@ -333,7 +337,7 @@
         const r = UI.row({title, depth, find, note, images: [icon ? 'data:image/png;base64,' + icon : null, UI.faviconUrl(child.url)], label: title.slice(0, 80),
           cls: 'tab' + (picked === key ? ' picked' : ''), menuLabel: 'Actions for tab ' + title.slice(0, 60),
           menu: () => UI.sheet({title, columns: 2, items: [{label: 'Open in Dynamic', icon: 'go', run: open}, {label: 'Copy URL', icon: 'copy', disabled: !child.url, run: () => {
-            void navigator.clipboard.writeText(child.url).then(() => notify('URL copied.'), () => notify('Clipboard is not available here.'));
+            void UI.copyUrl(child.url);
           }}]}),
           onTap: () => {
             if (tapSelects && picked !== key) { picked = key; redraw(); return; }
@@ -528,7 +532,7 @@
         } else row.append(label);
         list.append(row);
       }
-    } catch (error) { if (version === filesVersion) status(error.message); }
+    } catch (error) { if (version === filesVersion) status(UI.userMessage(error)); }
   }
 
   function renderStatus(view) {
@@ -560,7 +564,7 @@
       const warnings = [];
       if (view.unavailable) warnings.push('The sync folder isn’t reachable. Tap Choose sync folder again and pick the same folder.');
       if (view.failure) warnings.push(!view.unavailable && view.failure.reason === Location.folderUnavailable
-        ? 'Folder access restored. Previous upload failed and is waiting to retry.' : 'Last sync problem: ' + view.failure.reason);
+        ? 'Folder access restored. Previous upload failed and is waiting to retry.' : 'Last sync problem: ' + UI.userMessage(view.failure.reason, 'Sync failed. Try again.'));
       if (view.lastRead?.incomplete) warnings.push('The tab list may be incomplete; it was uploaded anyway.');
       if (view.notice) warnings.push(view.notice);
       text('syncDetails', warnings.join(' '));
@@ -747,7 +751,7 @@
     } catch (failure) {
       globalThis.ArboraDebug?.log('sync-refresh-failed', {source, ms: Date.now() - started, error: failure});
       error(failure.message);
-      if (source === 'refresh-now') text('syncManualResult', 'Sync failed. ' + failure.message);
+      if (source === 'refresh-now') text('syncManualResult', UI.userMessage(failure, 'Sync failed. Try again.'));
     }
     busy = false;
     if (refreshNowWaiting) {

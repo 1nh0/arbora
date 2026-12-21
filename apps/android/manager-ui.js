@@ -7,7 +7,7 @@
   const tree = ManagerTreeUI.mount({onState: data => showMode(data.mode)});
   const {request, status} = tree;
   globalThis.ArboraTree = tree; // Synced tabs opens through it
-  const plain = error => String(error?.message || error).replace(/^Manager: /, '');
+  const plain = UI.userMessage;
   const count = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 
   // ---- pop-up and tab view ------------------------------------------------------------------
@@ -51,7 +51,7 @@
     link.href = url; link.download = name ? 'arbora-' + name.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60) + '.json' : file.name;
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    status('Export started. Check your Downloads.', 'auto');
+    status('Export started. Check your Downloads.', 'auto', 'export');
   }
   async function replaceWith(source, name) {
     const next = await files({type: 'PREVIEW', ...source});
@@ -60,11 +60,11 @@
     const result = await files({type: 'REPLACE', ...source, expectedRevision: next.expectedRevision, confirmed: true});
     await tree.refresh();
     await listSessions();
-    status(result.unchanged ? 'Your Trees already match this session.' : 'Session imported.', 'auto');
+    status(result.unchanged ? 'Your Trees already match this session.' : 'Session imported.', 'auto', 'import');
   }
   const savedWhen = entry => new Date(entry.savedAt).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
   async function restoreSession(entry) {
-    if (tree.opening) { status('Arbora is still opening tabs. Wait until it finishes, or tap Stop.'); return; }
+    if (tree.opening) { status('Arbora is still opening tabs. Wait until it finishes, or tap Stop in Settings › Status.'); return; }
     const next = await files({type: 'PREVIEW_RESTORE', id: entry.id});
     if (!await UI.confirm({title: 'Replace all my tabs?', accept: 'Replace', icon: 'refresh', danger: true,
       text: `This closes the ${count(next.closing, 'tab')} open on this phone and replaces your Trees with “${entry.name}” (${count(next.count, 'tab')}). One tab opens now, the others when you tap them. Arbora saves your session first.`})) return;
@@ -73,7 +73,7 @@
     await tree.refresh();
     if (result.openFailed) status('Session restored, but its tab did not open, so your old tabs were not closed. To close them, use Retry in Synced tabs.');
     else if (result.remaining) status('Session restored. ' + count(result.remaining, 'old tab') + ' could not be closed. Use Retry in Synced tabs, or close them in Vivaldi.');
-    else status('Session restored.', 'auto');
+    else status('Session restored.', 'auto', 'restore');
   }
 
   // What is inside a saved session, with a tick for everything that should open.
@@ -180,12 +180,12 @@
   }));
   $('sessionRelink').addEventListener('click', () => void run(async () => {
     const found = await review({type: 'PREVIEW_RELINK'});
-    if (!found.count) { status('Nothing to relink: no saved tab matches a page that isn’t linked yet.', 'auto'); return; }
+    if (!found.count) { status('Nothing to relink: no saved tab matches a page that isn’t linked yet.', 'auto', 'no-match'); return; }
     if (!await UI.confirm({title: 'Relink ' + count(found.count, 'tab') + '?', accept: 'Relink', icon: 'link',
       text: 'These saved tabs have the same address as a page open in Vivaldi. No tab is opened, closed or moved.'})) return;
     const result = await review({type: 'RELINK', token: found.token, expectedRevision: found.expectedRevision, confirmed: true});
     await tree.refresh();
-    status('Relinked ' + count(result.count, 'tab') + '.', 'auto');
+    status('Relinked ' + count(result.count, 'tab') + '.', 'auto', 'relink');
   }));
   $('treeReset').addEventListener('click', () => void run(async () => {
     const found = await review({type: 'PREVIEW_BROWSER_RESET'});
@@ -195,7 +195,7 @@
         `${found.kept} stay in their folders, ${count(found.removed, 'saved tab is', 'saved tabs are')} removed, and Closed Tabs are kept. Arbora saves your session first.`})) return;
     const result = await review({type: 'APPLY_BROWSER_RESET', token: found.token, expectedRevision: found.expectedRevision, confirmed: true});
     await tree.refresh();
-    status('Done. The Tree has ' + count(result.count, 'tab') + '.', 'auto');
+    status('Done. The Tree has ' + count(result.count, 'tab') + '.', 'auto', 'reset');
   }));
   const sessions = $('arboraSessionFiles');
   new MutationObserver(() => { if (!sessions.classList.contains('hidden')) void listSessions().catch(error => status(plain(error))); })
