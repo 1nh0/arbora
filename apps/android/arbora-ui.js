@@ -1,5 +1,5 @@
 /* Shared pieces of the Android interface: pictograms, the menu that rises from the bottom, rows that are
- * edited in place, and the choice rows in Settings. No data and no browser calls here. */
+ * edited in place, and the choice rows in Settings. Includes shared action feedback for both views. */
 'use strict';
 (() => {
   const PATHS = {
@@ -277,6 +277,27 @@
   function maskPassphrases() {
     for (const field of document.querySelectorAll('.pw-wrap input[type="text"]')) field.dispatchEvent(new Event('mask-passphrase'));
   }
-  globalThis.ArboraUI = {wirePassphrases, maskPassphrases, icon, create, row, faviconUrl, iconButton, sheet, confirm, editRow, inline, wireChoices, setChoice, paintIcons,
+  // Preserve actionable worker guidance. Browser exceptions belong in diagnostics.
+  function userMessage(error, fallback = 'Arbora couldn’t complete that action. Try again.') {
+    const message = String(error?.message || error || '').replace(/^(Manager|Sync): /, '');
+    if (!message || /^(?:[\w.]+(?:Error|Exception):|Failed to execute|Cannot read|Cannot set|Invalid invocation|Error in invocation|Unchecked runtime|No tab with id|Could not establish connection|The message port closed|Extension context invalidated)|\b(?:chrome-extension:\/\/|runtime\.lastError|at \w+ \(.+?:\d+:\d+\))|^[A-Z_]{3,}$/.test(message) ||
+        (error instanceof Error && error.name !== 'Error')) {
+      globalThis.ArboraDebug?.log('ui-exception', {error: error instanceof Error ? error : new Error(message)});
+      return fallback;
+    }
+    return message;
+  }
+
+  async function copyUrl(url) {
+    try {
+      await navigator.clipboard.writeText(url || '');
+    } catch {
+      globalThis.ArboraTree.status('Clipboard is not available here.', 'stay', 'clipboard-unavailable');
+      return;
+    }
+    globalThis.ArboraTree.status('URL copied.', 'auto', 'url-copied');
+  }
+
+  globalThis.ArboraUI = {userMessage, copyUrl, wirePassphrases, maskPassphrases, icon, create, row, faviconUrl, iconButton, sheet, confirm, editRow, inline, wireChoices, setChoice, paintIcons,
     get open() { return Boolean(current); }};
 })();

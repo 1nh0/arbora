@@ -27,6 +27,7 @@
   globalThis.ArboraUI?.wirePassphrases();
   function say(text, {go = null, choose = false, form = false, title} = {}) {
     if (title) $('accessTitle').textContent = title;
+    log('access-message', {go, choose, form});
     $('accessText').textContent = text;
     $('accessGo').textContent = go || '';
     globalThis.ArboraUI?.maskPassphrases();
@@ -139,7 +140,7 @@
     try { await task(); }
     catch (error) {
       log('access-page-failed', {error});
-      const text = String(error?.message || error);
+      const text = globalThis.ArboraUI.userMessage(error, 'Couldn’t access the sync folder. Choose the folder again.');
       if (waiting) say(text, {form: true});
       else if (choosing()) askChoose(text);
       else say(text, {go: 'Try again', choose: true});

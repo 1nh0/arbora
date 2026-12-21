@@ -117,7 +117,7 @@ mark{padding:1px 0;border-radius:3px;background:var(--mark);color:#161b1f}
 .side .toast{bottom:8px;right:calc(11em + 8px)}
 .open-progress{display:flex;align-items:center;gap:.5em;margin:0 8px 8px;padding:.2em .2em .2em .82em;border:1px solid var(--line);border-radius:12px;background:var(--pane);font-size:.88em}
 .open-progress .track{flex:1;height:.5em;border-radius:.25em;background:var(--line);overflow:hidden}.open-progress .track span{display:block;height:100%;background:var(--teal)}
-.open-progress button:not(.close){min-height:2.6em;padding:0 1em;border:1px solid var(--line);border-radius:10px;background:none}
+#openAllStatus > button{min-height:2.6em;padding:0 1em;border:1px solid var(--line);border-radius:10px;background:none}
 .not-open-details{flex-basis:100%}.not-open-details summary{padding:.6em 0;color:var(--teal)}
 .not-open-list{margin:0;padding:0;list-style:none}
 .not-open-row{display:flex;align-items:center;gap:.5em;padding:.4em 0;border-top:1px solid var(--line)}

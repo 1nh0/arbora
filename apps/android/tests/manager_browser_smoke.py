@@ -101,6 +101,7 @@ def check_tree_work(page, label, suffix):
     s = state(page)['session']
     moved = next(t for t in s['activeTabs'] if t['title'] == f'Page {suffix}')
     target = next(f for f in s['folders'] if f['name'] == folder)
+    expect(page.locator('#managerStatus')).to_be_empty()
     assert moved['folderId'] == target['id'], f'{label}: Move to… did not move the tab'
 
     row_menu(page, tree); sheet(page, 'Font'); sheet(page, 'Italic')
@@ -112,6 +113,7 @@ def check_tree_work(page, label, suffix):
     row_menu(page, f'Spare {suffix}'); sheet(page, 'Close')
     page.wait_for_function(f"chrome.runtime.sendMessage({{channel:'TabTreeManagerV1',action:'STATE'}}).then(r => r.data.session.closedTabs.some(t => t.title === 'Spare {suffix}'))")
     expect(page.locator('.section', has_text='Closed')).to_have_count(1)
+    expect(page.locator('#managerStatus')).to_be_empty()
 
     page.fill('#managerSearch', f'Page {suffix}')
     expect(page.locator('#managerTree .tree-row.tab', has_text=f'Page {suffix}')).not_to_have_count(0)

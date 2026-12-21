@@ -180,5 +180,19 @@
    });
  }
  settingsPage('list');
+ // Record inline notices by surface only. Never log rendered device names, file names or URLs.
+ const notices = new MutationObserver(records => {
+   for (const target of new Set(records.map(record => record.target))) {
+     if (target.textContent) globalThis.ArboraDebug?.log('ui-notice', {
+       source: target.id || (target.closest('[data-release-notice]') ? 'release' : 'release-check')
+     });
+   }
+ });
+ for (const target of document.querySelectorAll(
+   '#managerModeStatus, #syncError, #syncManualResult, #syncFilesStatus, #restoreStatus, ' +
+   '#journalStatus, #journalExportStatus, #debugStatus, #diagFilesStatus, ' +
+   '[data-release-notice] [role=status], [data-release-settings] [role=status]')) {
+   notices.observe(target, {childList:true});
+ }
  show('tree');
 })();

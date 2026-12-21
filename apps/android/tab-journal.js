@@ -545,7 +545,7 @@
         const archive=await buildLogZip(entries, entry=>Logs.downloadLogFile(entry));
         saveDownload(archive, 'arbora-logs-' + new Date().toISOString().slice(0,19).replace(/[:T]/g,'-') + '.zip');
         fileStatus.textContent=entries.length + ' selected log(s) downloaded as ZIP.';
-      } catch (error) { fileStatus.textContent='Download failed: ' + errorText(error); }
+      } catch (error) { fileStatus.textContent=globalThis.ArboraUI.userMessage(error, 'Download failed. Try again.'); }
       finally { fileBusy=false;updateFileControls(); }
     });
     bulkDelete?.addEventListener('click', async () => {
@@ -610,7 +610,7 @@
     document.getElementById('journalTakeSnapshot')?.addEventListener('click', async () => {
       say('Taking a snapshot…');
       try { const snap = await snapshot(); if (report) report.textContent = describe(snap); say('Snapshot added to the journal.'); }
-      catch (error) { say('Snapshot failed: ' + errorText(error)); }
+      catch (error) { say(globalThis.ArboraUI.userMessage(error, 'Snapshot failed. Try again.')); }
     });
     document.getElementById('journalWriteNow')?.addEventListener('click', async () => {
       const results = [await store.drain(), await globalThis.ArboraDebug?.drain?.()];
@@ -635,7 +635,7 @@
         document.body.append(link); link.click(); link.remove();
         setTimeout(() => URL.revokeObjectURL(link.href), 60000);
         sayExport('Saved to Downloads as ' + link.download + '.');
-      } catch (error) { sayExport('Export failed: ' + errorText(error)); }
+      } catch (error) { sayExport(globalThis.ArboraUI.userMessage(error, 'Export failed. Try again.')); }
     });
     document.getElementById('journalShare')?.addEventListener('click', async () => {
       try {
@@ -643,7 +643,7 @@
         if (!navigator.canShare?.({files: [file]})) { say('Sharing files isn\'t available here. Use Export file or Copy.'); return; }
         await navigator.share({files: [file], title: 'Arbora diagnostics'});
         say('Shared.');
-      } catch (error) { if (error?.name !== 'AbortError') say('Share failed: ' + errorText(error)); }
+      } catch (error) { if (error?.name !== 'AbortError') say(globalThis.ArboraUI.userMessage(error, 'Share failed. Try again.')); }
     });
     // Copy exactly the rendered Journal, immediately in the user's tap. Export/Share
     // remain the way to retrieve the full diagnostic bundle and historical files.
