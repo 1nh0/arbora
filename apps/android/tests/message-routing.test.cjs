@@ -110,6 +110,23 @@ test('successful Open all posts the outcome only in Status and debug logs', asyn
   assert.ok(logs.some(l => l.event === 'open-all-end' && l.info.opened === 1));
 });
 
+test('Open for selected tabs opens only the selection, paced, in Tree order (#62)', async () => {
+  const {nodes, runtime, logs} = await mount();
+  nodes.tab.events.click({ctrlKey:true});
+  assert.equal(nodes.managerOpenSelected.disabled, false);
+  const sent = [];
+  runtime.sendMessage = (request, reply) => {
+    sent.push(request.command);
+    reply({ok:true, data:{result:{opened:true, remaining:0}}});
+  };
+  await nodes.managerOpenSelected.events.click();
+  assert.equal(sent.length, 1);
+  assert.deepEqual({type: sent[0].type, tabIds: sent[0].tabIds, treeOrder: sent[0].treeOrder},
+    {type:'OPEN_NEXT_NOT_OPEN', tabIds:['t'], treeOrder:true});
+  assert.match(nodes.openAllStatus.text, /Opened 1 tab/);
+  assert.ok(logs.some(l => l.event === 'open-selected-tapped' && l.info.notOpen === 1));
+});
+
 test('successful closes are silent and partial failures survive the next success', async () => {
   const {nodes, runtime, logs} = await mount();
   async function close(result) {

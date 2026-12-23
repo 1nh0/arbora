@@ -234,6 +234,12 @@ ManagerTreeUI.mount=function(options={}){
     $('managerBar').classList.toggle('hidden', selecting || small);
     $('barHandle').classList.toggle('hidden', !small);
     for (const id of ['managerMoveSelected', 'managerCloseSelected']) $(id).disabled = !state.selected.size || state.busy;
+    $('managerOpenSelected').disabled = !selectedNotOpen().length || state.busy || Boolean(openRun);
+  }
+  // The selected saved tabs that aren't open and that Arbora is allowed to open.
+  function selectedNotOpen() {
+    if (!state.selected.size || !state.data) return [];
+    return notOpenTabs().filter(t => state.selected.has(t.id) && ManagerTreeUI.savedOpenAllowed(t.url));
   }
   function setBarSmall(value) {
     barSmall = value;
@@ -825,10 +831,11 @@ ManagerTreeUI.mount=function(options={}){
     }
     if (added.manual) status(plural(added.manual, 'page') + ' can’t be opened by Arbora. Open ' + (added.manual === 1 ? 'it' : 'them') + ' in Vivaldi yourself.');
   }
-  /** `tabIds`: only these, in this order; without it, every saved tab that isn't open. */
-  async function openAllPaced(total, tabIds) {
+  /** `tabIds`: only these, in this order (or in Tree order with `treeOrder`); without it, every saved tab that isn't open. */
+  async function openAllPaced(total, tabIds, {treeOrder = false} = {}) {
     if (openRun) return;
     openRun = {done: 0, total, stopping: false};
+    updateBar();
     globalThis.ArboraDebug?.log('open-all-start', {total});
     renderNotices();
     let ended = 'finished';
@@ -836,7 +843,7 @@ ManagerTreeUI.mount=function(options={}){
       while (!openRun.stopping) {
         // Another command is running (command() would skip this one): wait for it instead of stopping.
         if (state.busy) { await new Promise(resolve => setTimeout(resolve, 150)); continue; }
-        const result = await command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, ...(tabIds && {tabIds})});
+        const result = await command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, ...(tabIds && {tabIds}), ...(treeOrder && {treeOrder})});
         const r = result?.result;
         if (!r) { ended = 'failed'; break; }      // command() already showed the error
         if (!r.opened) break;                      // nothing left
@@ -852,6 +859,7 @@ ManagerTreeUI.mount=function(options={}){
       const done = openRun.done;
       globalThis.ArboraDebug?.log('open-all-end', {ended, opened: done});
       openRun = null;
+      updateBar();
       const summary = ended === 'stopped' ? 'Stopped after opening ' + tabs(done) + '.' : ended === 'failed' ? 'Stopped after ' + tabs(done) + ': a tab could not be opened.' : 'Opened ' + tabs(done) + '.';
       openAllLast = summary + ' (' + new Date().toLocaleTimeString() + ')';
       renderOpenAllStatus();
@@ -1066,6 +1074,21 @@ ManagerTreeUI.mount=function(options={}){
   $('managerMoveSelected').addEventListener('click', () => {
     const list = session().activeTabs.filter(t => state.selected.has(t.id));
     if (list.length) moveScreen({tabs: list});
+  });
+  // #62: open only the selected tabs that aren't open, one at a time, each loading before the next.
+  // Tabs already open are left as they are; nothing outside the selection opens.
+  $('managerOpenSelected').addEventListener('click', async () => {
+    if (openRun) { status('Arbora is still opening tabs. Wait until it finishes, or tap Stop in Settings › Status.'); return; }
+    const tabIds = selectedNotOpen().map(t => t.id);
+    globalThis.ArboraDebug?.log('open-selected-tapped', {selected: state.selected.size, notOpen: tabIds.length});
+    if (!tabIds.length) return;
+    const already = state.selected.size - tabIds.length;
+    if (!await confirmTabs('Open', tabIds.length, 'Open ' + tabs(tabIds.length) + ' in Vivaldi, one at a time? Each tab finishes loading before the next opens, in the background.' +
+      (already ? ' ' + plural(already, 'selected tab is', 'selected tabs are') + ' already open or can’t be opened by Arbora, and stay as they are.' : '') +
+      ' You can stop at any time in Settings › Status.')) return;
+    clearSelection();
+    renderTree();
+    await openAllPaced(tabIds.length, tabIds, {treeOrder: true});
   });
   // AD3: close selected tabs using the shared confirmation preference.
   $('managerCloseSelected').addEventListener('click', async () => {

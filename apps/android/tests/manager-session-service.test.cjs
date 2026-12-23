@@ -548,6 +548,25 @@ test('Open all, paced: opens the next not-open tab in the background, one per co
   assert.ok(Object.values(done.links).every(v => v === 'linked'));
 });
 
+test('Open for selected tabs (#62): only the selected not-open tabs, in Tree order; open ones are left alone', async () => {
+  const env = browser({tabs: [nativeTab(1), nativeTab(2), nativeTab(3)]});
+  await env.worker().state();
+  env.restartBrowser();
+  env.tabs = [nativeTab(11, {url: 'https://n1.example.test/', title: 'Synthetic 1'})];
+  const svc = env.worker();
+  const saved = (await svc.state()).session.activeTabs;
+  const id = n => saved.find(t => t.url === 'https://n' + n + '.example.test/').id;
+  // Selected backwards and with the open tab included: only n3 is selected and not open.
+  const first = await svc.command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, treeOrder: true, tabIds: [id(3), id(1)]});
+  assert.equal(first.result.opened, true);
+  assert.equal(first.result.remaining, 0);
+  assert.equal(env.calls.create.length, 1);
+  assert.match(JSON.stringify(env.calls.create[0]), /n3\.example\.test/);
+  const done = await svc.command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, treeOrder: true, tabIds: [id(3), id(1)]});
+  assert.deepEqual(done.result, {opened: false, remaining: 0});
+  assert.equal(env.calls.create.length, 1, 'n2 was not selected and stays closed');
+});
+
 test('restore brings Tree icons and colours: emoji as text, images as small PNG assets, pruned on replace', async () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
   const env = browser({tabs:[nativeTab(11)]});
