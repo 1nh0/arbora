@@ -399,6 +399,8 @@ chrome.action.onClicked.addListener(() => {
   chrome.windows?.onRemoved?.addListener(id => { forward('pruneNow', ['window-removed:' + (windowTypes.get(id) || 'unknown')]); windowTypes.delete(id); });
   // 0.9.2 (decision D): the one-time repair runs only after an update from a build older than 0.9.2.
   chrome.runtime.onInstalled?.addListener(details => {
+    // #70: a new installation offers, once, to import Vivaldi's native stacks (manager-ui.js).
+    if (details?.reason === 'install') void chrome.storage.local.set({arboraAndroidStackOfferV1: {pending: true}}).catch(() => {});
     if (details?.reason !== 'update') return;
     const [a = 0, b = 0, c = 0] = String(details.previousVersion || '0').split('.').map(Number);
     if (a * 1e6 + b * 1e3 + c < 9002) void chrome.storage.local.set({arboraAndroidRepair092V1: {pending: true, from: details.previousVersion}}).catch(() => {});

@@ -198,6 +198,48 @@
     status('Done. The Tree has ' + count(result.count, 'tab') + '.', 'auto', 'reset');
   }));
   const sessions = $('arboraSessionFiles');
+  // #70: replace the Trees with what is open in Vivaldi: one Tree, its native stacks as folders.
+  async function applyStackImport(found) {
+    const result = await review({type: 'APPLY_STACK_IMPORT', token: found.token, expectedRevision: found.expectedRevision,
+      confirmed: true, acceptShort: found.short === true});
+    if (!sessions.classList.contains('hidden')) await listSessions();
+    await tree.reveal([result.treeId]);
+    status('Imported ' + count(result.count, 'tab') + ' into “Imported from Vivaldi”.', 'auto', 'stack-import');
+  }
+  $('stackImport').addEventListener('click', () => void run(async () => {
+    const found = await review({type: 'PREVIEW_STACK_IMPORT'});
+    if (found.blocked) { status(found.blocked); return; }
+    const stacks = found.stacks.map(s => '• ' + s.name + ' (' + s.count + ')').join('\n');
+    const text = (found.short ? `Warning: Vivaldi reports only ${count(found.eligible, 'tab')}, but Arbora last saw ${found.lastSeen}. ` +
+        'If Vivaldi is still starting, cancel and try again in a minute.\n\n' : '') +
+      `Arbora saves your session, then replaces your Trees with one Tree, “Imported from Vivaldi”, holding the ${count(found.eligible, 'open tab')}:\n` +
+      (stacks ? stacks + '\n' : 'No native stacks.\n') +
+      `${count(found.loose, 'tab')} not in a stack ${found.loose === 1 ? 'goes' : 'go'} directly in the Tree.\n\n` +
+      `${count(found.removedTrees, 'Tree')} and ${count(found.removedSaved, 'saved tab')} that ${found.removedSaved === 1 ? 'isn’t' : 'aren’t'} open will be removed. Dynamic ends empty. Closed Tabs are kept.`;
+    if (!await UI.confirm({title: found.short ? 'Import only ' + count(found.eligible, 'tab') + '?' : 'Import native stacks?',
+      accept: 'Import', icon: 'in', danger: true, text})) return;
+    await applyStackImport(found);
+  }));
+  // #70 first run: a new installation asks once, when Vivaldi has stacks and Arbora holds nothing to lose.
+  // An unsettled read (blocked, or far fewer tabs than expected) keeps the offer for the next opening.
+  const OFFER = 'arboraAndroidStackOfferV1';
+  async function stackOffer() {
+    if (!(await chrome.storage.local.get(OFFER))[OFFER]?.pending) return;
+    await tree.refresh();
+    const found = await review({type: 'PREVIEW_STACK_IMPORT'});
+    if (found.blocked || found.short) { globalThis.ArboraDebug?.log('stack-offer-later', {blocked: !!found.blocked, short: found.short}); return; }
+    await chrome.storage.local.remove(OFFER);
+    globalThis.ArboraDebug?.log('stack-offer', {stacks: found.stacks.length, fresh: found.fresh});
+    if (!found.fresh || !found.stacks.length) return;
+    const stacks = found.stacks.map(s => '• ' + s.name + ' (' + s.count + ')').join('\n');
+    if (!await UI.confirm({title: 'Import your ' + count(found.stacks.length, 'stack') + '?', accept: 'Import', icon: 'in', cancel: 'Not now',
+      text: `Vivaldi has native stacks. Arbora can put your ${count(found.eligible, 'open tab')} in one Tree, “Imported from Vivaldi”, with each stack as a folder:\n` +
+        stacks + '\n' + `${count(found.loose, 'tab')} not in a stack ${found.loose === 1 ? 'goes' : 'go'} directly in the Tree.\n\n` +
+        (found.removedSaved ? `${count(found.removedSaved, 'saved tab')} in Dynamic that ${found.removedSaved === 1 ? 'isn’t' : 'aren’t'} open will be removed. Arbora saves your session first.\n` : '') +
+        'Nothing is opened, closed or moved in Vivaldi. You can do this later in Settings › Sessions and Backups › Import native stacks.'})) return;
+    await applyStackImport(found);
+  }
+  void (async () => { if (busy) return; busy = true; try { await stackOffer(); } catch (error) { status(plain(error)); } finally { busy = false; } })();
   new MutationObserver(() => { if (!sessions.classList.contains('hidden')) void listSessions().catch(error => status(plain(error))); })
     .observe(sessions, {attributes: true, attributeFilter: ['class']});
 

@@ -1034,14 +1034,103 @@
       await commit(() => ({session: next, runtime: nextRuntime, keepRollback: true}));
       return {...summary, count: next.activeTabs.length};
     }
+    /** #70 Import native stacks: start clean from what is open in Vivaldi. Every Tree, folder and saved tab
+     *  goes; one Tree, "Imported from Vivaldi", holds a folder per native stack and the other tabs, in
+     *  Vivaldi's order. Dynamic ends empty; Closed Tabs are kept. The session is saved first. */
+    const IMPORT_TREE_NAME = 'Imported from Vivaldi';
+    async function stackImport(op, session, runtime) {
+      const live = await observe();
+      const tabs = eligible(live.tabs).sort((a, b) => (a.windowId - b.windowId) || (a.index - b.index) || (a.id - b.id));
+      const observed = live.browserTabCount ?? live.queriedTabs ?? tabs.length;
+      const ids = new Set(tabs.map(tab => tab.id));
+      const pending = tabs.filter(tab => tab.loading || !represent(tab).ok).length;
+      const blocked = runtime.pendingNativeOpen ? 'A previous browser open is unresolved. Restart Vivaldi and preview again.'
+        : ids.size !== tabs.length ? 'Vivaldi reported conflicting tab IDs. Preview again.'
+        : !tabs.length ? 'Vivaldi did not expose any eligible tabs. Open your tabs and preview again.'
+        : tabs.length > core.LIMITS.activeTabs ? 'Too many browser tabs to import.'
+        : pending ? 'Some browser tabs have no settled, supported address yet. Preview again after they load.' : null;
+      const label = stack => {
+        try { return stack.metadataAvailable ? namedLabel(String(stack.title || '').slice(0, 128)) : 'Unnamed Vivaldi stack'; }
+        catch (_) { return 'Unnamed Vivaldi stack'; }
+      };
+      const stackOf = new Map();
+      for (const stack of Array.isArray(live.stacks) ? live.stacks : []) for (const id of stack.tabIds || []) if (ids.has(id)) stackOf.set(id, stack);
+      // Tree children in Vivaldi's order: a stack's folder takes the place of its first tab.
+      const entries = [], folderEntry = new Map();
+      for (const tab of tabs) {
+        const stack = stackOf.get(tab.id);
+        if (!stack) { entries.push({tab}); continue; }
+        if (!folderEntry.has(stack.key)) { const entry = {stack, name: label(stack), tabs: []}; folderEntry.set(stack.key, entry); entries.push(entry); }
+        folderEntry.get(stack.key).tabs.push(tab);
+      }
+      const stacks = entries.filter(entry => entry.stack);
+      // A short read (#52): far fewer tabs than Arbora last had linked. The preview warns; apply needs acceptShort.
+      const lastSeen = runtime.bindings.length;
+      const short = lastSeen >= 5 && tabs.length < lastSeen / 2;
+      const bound = new Map(runtime.bindings);
+      const savedById = new Map(session.activeTabs.map(tab => [tab.id, tab]));
+      const keptIds = tabs.map(tab => bound.get(tab.id)).filter(id => savedById.has(id));
+      const token = await evidenceToken([runtime.scope, session.revision, observed,
+        tabs.map(tab => [tab.id, tab.url, !!tab.loading, stackOf.get(tab.id)?.key ?? null]), stacks.map(entry => entry.name)]);
+      const summary = {observed, eligible: tabs.length, pending, blocked, lastSeen, short,
+        stacks: stacks.map(entry => ({name: entry.name, count: entry.tabs.length})), loose: entries.length - stacks.length,
+        removedTrees: session.folders.filter(folder => folder.type === 'tree').length,
+        removedSaved: session.activeTabs.length - keptIds.length, closed: session.closedTabs.length};
+      // #70 first run: the user has made nothing yet (no Trees, no Closed Tabs). Dynamic may hold a few
+      // records of pages that are gone already (a new tab's first blank page); the offer lists them.
+      summary.fresh = summary.removedTrees === 0 && summary.closed === 0;
+      if (op.type === 'PREVIEW_STACK_IMPORT') return {...summary, token, expectedRevision: session.revision};
+      if (op.confirmed !== true || token !== op.token) fail('The browser tabs, stacks or Tree changed. Preview again.');
+      if (blocked) fail(blocked);
+      if (short && op.acceptShort !== true) fail('Vivaldi reports far fewer tabs than Arbora last saw. Confirm the import again.');
+      // Two consecutive reads must agree, as for Reset: one Vivaldi read can omit tabs.
+      const again = await observe();
+      const againTabs = eligible(again.tabs).sort((a, b) => (a.windowId - b.windowId) || (a.index - b.index) || (a.id - b.id));
+      const againStack = new Map();
+      for (const stack of Array.isArray(again.stacks) ? again.stacks : []) for (const id of stack.tabIds || []) againStack.set(id, stack.key);
+      const inventory = (list, groups) => JSON.stringify(list.map(tab => [tab.id, tab.url, !!tab.loading, groups(tab.id)]));
+      if ((again.browserTabCount ?? again.queriedTabs ?? againTabs.length) !== observed ||
+          inventory(againTabs, id => againStack.get(id) ?? null) !== inventory(tabs, id => stackOf.get(id)?.key ?? null))
+        fail('The browser did not report the same tabs twice in a row. Preview again.');
+      // A tab already linked keeps its ID, so its link and history stay; any other tab gets a new one.
+      const used = new Set(), at = now();
+      const logical = tab => { const id = bound.get(tab.id); if (savedById.has(id) && !used.has(id)) { used.add(id); return id; } return newId(); };
+      const treeId = newId(), inbox = session.folders.find(folder => folder.id === session.inboxId);
+      const folders = [inbox, {id: treeId, type: 'tree', name: IMPORT_TREE_NAME, parentId: null, order: 1, icon: null, color: null}];
+      const adopt = [], pairs = [], treeChildren = [];
+      stacks.forEach((entry, order) => { entry.id = newId(); folders.push({id: entry.id, type: 'folder', name: entry.name, parentId: treeId, order, icon: null, color: null}); });
+      for (const entry of entries) {
+        const members = entry.stack ? entry.tabs : [entry.tab];
+        for (const tab of members) {
+          const id = logical(tab);
+          adopt.push({...tab, id, place: {folderId: entry.stack ? entry.id : treeId}});
+          pairs.push([tab.id, id]);
+          if (!entry.stack) treeChildren.push(id);
+        }
+        if (entry.stack) treeChildren.push(entry.id);
+      }
+      const {mixedOrder: _dropped, ...rest} = session;
+      const clean = core.validateSession({...rest, folders, activeTabs: [], revision: session.revision + 1, updatedAt: Model.stamp(session, at)});
+      const filled = Model.adoptTabs(clean, {tabs: adopt, now: at});
+      const next = core.validateSession({...filled, mixedOrder: [...(filled.mixedOrder || []).filter(entry => entry.folderId !== treeId),
+        {folderId: treeId, children: treeChildren}]});
+      if (next.activeTabs.length !== tabs.length) fail('The browser tabs could not be matched one-to-one. Nothing changed.');
+      const nextRuntime = Runtime.bind({...Runtime.empty(), scope: runtime.scope}, pairs);
+      await saveBefore('stack import', session);
+      await commit(() => ({session: next, runtime: nextRuntime, keepRollback: true}));
+      for (const [nativeId, uuid] of pairs) if (!savedById.has(uuid)) journal()?.origin(uuid, {how: 'stack-import', nativeId});
+      debug()?.log('stack-import', {tabs: next.activeTabs.length, stacks: stacks.length, loose: summary.loose, short});
+      return {...summary, count: next.activeTabs.length, treeId};
+    }
     function nativeReview(op) {
       return serial(async () => {
         requireReady(await ready());
         const {session, runtime} = store.snapshot();
-        if (!['PREVIEW_RELINK','RELINK','PREVIEW_STRUCTURE','IMPORT_STRUCTURE','PREVIEW_INBOX_CLEANUP','APPLY_INBOX_CLEANUP','PREVIEW_BROWSER_RESET','APPLY_BROWSER_RESET'].includes(op?.type)) {
+        if (!['PREVIEW_RELINK','RELINK','PREVIEW_STRUCTURE','IMPORT_STRUCTURE','PREVIEW_INBOX_CLEANUP','APPLY_INBOX_CLEANUP','PREVIEW_BROWSER_RESET','APPLY_BROWSER_RESET','PREVIEW_STACK_IMPORT','APPLY_STACK_IMPORT'].includes(op?.type)) {
           fail('Unsupported native review action.');
         }
         if (!op.type.startsWith('PREVIEW_')) requireRevision(op, session);
+        if (op.type.endsWith('STACK_IMPORT')) return stackImport(op, session, runtime);
         if (op.type.endsWith('BROWSER_RESET')) return resetFromBrowser(op, session, runtime);
         if (op.type.endsWith('INBOX_CLEANUP')) return inboxCleanup(op, session, runtime);
         return op.type.endsWith('RELINK') ? relinkObserved(op, session, runtime) : nativeStructure(op, session, runtime);

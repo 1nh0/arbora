@@ -102,11 +102,11 @@
     return handle;
   }
   /** Resolves to true only when the action button was tapped. */
-  function confirm({title, text = '', accept = 'Continue', icon: name = 'check', danger = false}) {
+  function confirm({title, text = '', accept = 'Continue', icon: name = 'check', danger = false, cancel = 'Cancel'}) {
     return new Promise(resolve => {
       let answer = false;
       sheet({title, text, columns: 2, items: [{label: accept, icon: name, danger, run: () => { answer = true; resolve(true); }},
-        {label: 'Cancel', icon: 'undo'}]}).done.then(() => { if (!answer) resolve(false); });
+        {label: cancel, icon: 'undo'}]}).done.then(() => { if (!answer) resolve(false); });
     });
   }
 

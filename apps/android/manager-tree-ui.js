@@ -1182,6 +1182,13 @@ ManagerTreeUI.mount=function(options={}){
     if (!document.hidden) void refresh({preserveSelection: true});
   });
   void refresh();
-  return {refresh, request, status, openFrom, get opening() { return Boolean(openRun) || adding; }, get data() { return state.data; }};
+  /** Open these Trees or folders and show the first one (#70: the Tree an import just made). */
+  async function reveal(folderIds) {
+    for (const id of folderIds) setExpanded('folder:' + id, true);
+    globalThis.ArboraDashboardShow?.('tree');
+    await refresh();
+    if (folderIds[0]) treeBox.querySelector('[data-folder-id="' + folderIds[0] + '"]')?.scrollIntoView({block: 'start'});
+  }
+  return {refresh, reveal, request, status, openFrom, get opening() { return Boolean(openRun) || adding; }, get data() { return state.data; }};
 };
 })();

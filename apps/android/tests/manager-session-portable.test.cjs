@@ -398,3 +398,63 @@ test('reset blocks a missing or unsettled browser inventory and keeps the canoni
   }
   env.noNative();
 });
+
+test('#70 Import native stacks: saves first, starts clean, one Tree with a folder per stack in Vivaldi order', async () => {
+  // Vivaldi's order: a (Work), b (no stack), c (Work), d (stack without a name).
+  const live = [nativeTab(1, 'a', {index: 0}), nativeTab(2, 'b', {index: 1}), nativeTab(3, 'c', {index: 2}), nativeTab(4, 'd', {index: 3})];
+  const env = browser({tabs: live});
+  const svc = env.worker();
+  const first = (await svc.state()).session;
+  await svc.command({type: 'CREATE_FOLDER', name: 'My old Tree', parentId: null});
+  const before = (await svc.state()).session;
+  env.stacks = [stack('Work', [1, 3]), stack('Untitled stack', [4], false)];
+  const preview = await svc.nativeReview({type: 'PREVIEW_STACK_IMPORT'});
+  assert.deepEqual(preview.stacks, [{name: 'Work', count: 2}, {name: 'Unnamed Vivaldi stack', count: 1}]);
+  assert.deepEqual([preview.loose, preview.eligible, preview.removedTrees, preview.removedSaved, preview.short, preview.blocked],
+    [1, 4, 1, 0, false, null]);
+  assert.equal(preview.fresh, false, 'a Tree of the user’s would be lost: no first-run offer');
+  assert.deepEqual(env.storage[KEY].session, before, 'the preview changes nothing');
+  await assert.rejects(svc.nativeReview({type: 'APPLY_STACK_IMPORT', token: preview.token, expectedRevision: preview.expectedRevision}), /Preview again/);
+  const out = await svc.nativeReview({type: 'APPLY_STACK_IMPORT', token: preview.token, expectedRevision: preview.expectedRevision, confirmed: true});
+  assert.equal(out.count, 4);
+  const after = env.storage[KEY].session;
+  assert.deepEqual(ids(after), ids(first), 'linked tabs keep their IDs');
+  assert.deepEqual(after.closedTabs, before.closedTabs);
+  assert.equal(after.folders.some(f => f.name === 'My old Tree'), false, 'old Trees are gone');
+  const tree = after.folders.find(f => f.name === 'Imported from Vivaldi');
+  assert.equal(tree.type, 'tree');
+  const work = after.folders.find(f => f.name === 'Work'), unnamed = after.folders.find(f => f.name === 'Unnamed Vivaldi stack');
+  assert.deepEqual([work.parentId, unnamed.parentId], [tree.id, tree.id]);
+  assert.equal(after.folders.length, 4, 'Dynamic, the new Tree and two stack folders');
+  const urlOf = id => after.activeTabs.find(t => t.id === id)?.url;
+  const children = after.mixedOrder.find(e => e.folderId === tree.id).children;
+  assert.deepEqual(children.map(id => id === work.id ? 'Work' : id === unnamed.id ? 'Unnamed' : urlOf(id)), ['Work', url('b'), 'Unnamed']);
+  const inFolder = id => after.activeTabs.filter(t => t.folderId === id).sort((x, y) => x.order - y.order).map(t => t.url);
+  assert.deepEqual(inFolder(work.id), [url('a'), url('c')]);
+  assert.deepEqual(inFolder(unnamed.id), [url('d')]);
+  assert.deepEqual(inFolder(after.inboxId), [], 'Dynamic ends empty');
+  const state = await svc.state();
+  assert.ok(Object.values(state.links).every(v => v === 'linked'));
+  const saved = await svc.sessionFiles({type: 'LIST'});
+  assert.ok(saved.entries.some(e => e.automatic && /^Before stack import/.test(e.name)), 'the session was saved first');
+  env.noNative();
+});
+
+test('#70 Import native stacks: a short read warns and applies only when accepted; changed stacks need a new preview', async () => {
+  const env = browser({tabs: [1, 2, 3, 4, 5, 6].map(id => nativeTab(id, 't' + id))});
+  const svc = env.worker();
+  await svc.state();
+  assert.equal((await svc.nativeReview({type: 'PREVIEW_STACK_IMPORT'})).fresh, true, 'a new installation: only open tabs, in Dynamic');
+  env.tabs = env.tabs.slice(0, 2);
+  const short = await svc.nativeReview({type: 'PREVIEW_STACK_IMPORT'});
+  assert.deepEqual([short.short, short.lastSeen, short.eligible], [true, 6, 2]);
+  const op = {type: 'APPLY_STACK_IMPORT', token: short.token, expectedRevision: short.expectedRevision, confirmed: true};
+  await assert.rejects(svc.nativeReview(op), /far fewer tabs/);
+  env.stacks = [stack('New', [1])];
+  await assert.rejects(svc.nativeReview({...op, acceptShort: true}), /Preview again/);
+  const again = await svc.nativeReview({type: 'PREVIEW_STACK_IMPORT'});
+  const out = await svc.nativeReview({type: 'APPLY_STACK_IMPORT', token: again.token, expectedRevision: again.expectedRevision, confirmed: true, acceptShort: true});
+  assert.equal(out.count, 2);
+  assert.equal(env.storage[KEY].session.activeTabs.length, 2);
+  env.noNative();
+});
