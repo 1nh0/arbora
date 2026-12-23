@@ -200,6 +200,30 @@ def check_passphrases(page):
     }""")
 
 
+def check_stack_import(page):
+    """#70: a real native tab group becomes a folder of the one new Tree; old Trees go."""
+    page.evaluate("""async () => {
+        const tabs = await chrome.tabs.query({});
+        const ids = tabs.filter(t => /Page-F|Spare-F/.test(t.url)).map(t => t.id);
+        const group = await chrome.tabs.group({tabIds: ids});
+        await chrome.tabGroups.update(group, {title: 'Smoke stack'});
+    }""")
+    page.evaluate("ArboraSettingsTab('sessions')")
+    page.wait_for_selector('[data-settings-section=sessions]:not(.hidden)')
+    page.click('#stackImport')
+    expect(page.locator('dialog.sheet')).to_contain_text('Smoke stack (1)')
+    shot(page, 'full-stack-import-preview')
+    sheet(page, 'Import')
+    expect(page.locator('#managerTree .tree-row', has_text='Imported from Vivaldi')).to_have_count(1)
+    expect(page.locator('#managerTree .tree-row', has_text='Smoke stack')).to_have_count(1)
+    expect(page.locator('#managerTree .tree-row', has_text='Work F')).to_have_count(0)
+    data = state(page)
+    names = sorted(f['name'] for f in data['session']['folders'])
+    assert names == ['Imported from Vivaldi', 'Inbox', 'Smoke stack'], names
+    assert all(v == 'linked' for v in data['links'].values()), data['links']
+    shot(page, 'full-stack-import')
+
+
 def main():
     base = start_server()
     profile = tempfile.mkdtemp()
@@ -236,12 +260,13 @@ def main():
             # Same Settings pages in both (see the Android pop-up and Full differences list).
             pages = "[...document.querySelectorAll('[data-settings-section=list] [data-settings-tab]')].map(b => b.textContent.trim())"
             assert popup.evaluate(pages) == full.evaluate(pages), 'pop-up and Dashboard list different Settings pages'
+            check_stack_import(full)
             for page, label in [(popup, 'pop-up'), (full, 'Dashboard')]:
                 assert not page.errors, f'{label} errors: {page.errors}'
         finally:
             context.close()
     print('PASS: Android pop-up and Dashboard: button bar, New Tree/Folder, Move to…, Tree name style, '
-          'Close and Closed Tabs, search, theme, row spacing, line between Trees, same Settings pages')
+          'Close and Closed Tabs, search, theme, row spacing, line between Trees, same Settings pages, Import native stacks')
 
 
 if __name__ == '__main__':

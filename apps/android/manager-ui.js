@@ -197,6 +197,25 @@
     await tree.refresh();
     status('Done. The Tree has ' + count(result.count, 'tab') + '.', 'auto', 'reset');
   }));
+  // #70: replace the Trees with what is open in Vivaldi: one Tree, its native stacks as folders.
+  $('stackImport').addEventListener('click', () => void run(async () => {
+    const found = await review({type: 'PREVIEW_STACK_IMPORT'});
+    if (found.blocked) { status(found.blocked); return; }
+    const stacks = found.stacks.map(s => '• ' + s.name + ' (' + s.count + ')').join('\n');
+    const text = (found.short ? `Warning: Vivaldi reports only ${count(found.eligible, 'tab')}, but Arbora last saw ${found.lastSeen}. ` +
+        'If Vivaldi is still starting, cancel and try again in a minute.\n\n' : '') +
+      `Arbora saves your session, then replaces your Trees with one Tree, “Imported from Vivaldi”, holding the ${count(found.eligible, 'open tab')}:\n` +
+      (stacks ? stacks + '\n' : 'No native stacks.\n') +
+      `${count(found.loose, 'tab')} not in a stack go directly in the Tree.\n\n` +
+      `${count(found.removedTrees, 'Tree')} and ${count(found.removedSaved, 'saved tab')} that ${found.removedSaved === 1 ? 'isn’t' : 'aren’t'} open will be removed. Dynamic ends empty. Closed Tabs are kept.`;
+    if (!await UI.confirm({title: found.short ? 'Import only ' + count(found.eligible, 'tab') + '?' : 'Import native stacks?',
+      accept: 'Import', icon: 'in', danger: true, text})) return;
+    const result = await review({type: 'APPLY_STACK_IMPORT', token: found.token, expectedRevision: found.expectedRevision,
+      confirmed: true, acceptShort: found.short === true});
+    await listSessions();
+    await tree.reveal([result.treeId]);
+    status('Imported ' + count(result.count, 'tab') + ' into “Imported from Vivaldi”.', 'auto', 'stack-import');
+  }));
   const sessions = $('arboraSessionFiles');
   new MutationObserver(() => { if (!sessions.classList.contains('hidden')) void listSessions().catch(error => status(plain(error))); })
     .observe(sessions, {attributes: true, attributeFilter: ['class']});
