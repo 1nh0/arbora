@@ -14,8 +14,8 @@ class PackageSafety(unittest.TestCase):
             for name in ['fake-signing-key.pem','session.private.json','installation-probe.js','passive-probe.html','unexpected.txt']:
                 (src/name).write_text('SYNTHETIC EXCLUSION SENTINEL')
             with patch.object(package,'ROOT',root),patch.object(package,'SRC',src),contextlib.redirect_stdout(io.StringIO()):package.build()
-            with ZipFile(root/'dist/arbora-android-v0.10.9.zip') as archive:
+            with ZipFile(root/'dist/arbora-android-v0.10.10.zip') as archive:
                 self.assertEqual(set(archive.namelist()),set(package.REQUIRED))
                 self.assertTrue(all(b'SYNTHETIC EXCLUSION SENTINEL' not in archive.read(n) for n in archive.namelist()))
-                self.assertEqual(json.loads(archive.read('manifest.json'))['version'],'0.10.9')
+                self.assertEqual(json.loads(archive.read('manifest.json'))['version'],'0.10.10')
 if __name__=='__main__':unittest.main()

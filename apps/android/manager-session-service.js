@@ -609,7 +609,10 @@
       const {session, runtime} = store.snapshot();
       const waiting = notOpenInTreeOrder(session, runtime);
       // Only these, in this order: the tabs that were just brought in from Synced tabs or a session.
-      const targets = Array.isArray(op.tabIds) ? op.tabIds.map(id => waiting.find(t => t.id === id)).filter(Boolean) : waiting;
+      // `treeOrder` (#62, Open for selected tabs): only these, in the order they appear in the Tree.
+      const wanted = Array.isArray(op.tabIds) ? new Set(op.tabIds) : null;
+      const targets = !wanted ? waiting : op.treeOrder === true ? waiting.filter(t => wanted.has(t.id))
+        : op.tabIds.map(id => waiting.find(t => t.id === id)).filter(Boolean);
       if (!targets.length) return {result: {opened: false, remaining: 0}};
       const opened = await openInBrowser({tabId: targets[0].id, confirmed: true, background: true});
       return {result: {opened: true, nativeId: opened?.result?.nativeId ?? null, remaining: targets.length - 1}};
