@@ -165,6 +165,8 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
   startSessionFiles();
   if (reason === 'install') {
     copyAtStartup();
+    // #72: a new installation offers, once, to import Vivaldi's native stacks (Settings, stack-import-settings.js).
+    void chrome.storage.local.set({ stackImportOffer: { pending: true } }).catch(() => {});
     // FI9: show the new ID and ask for the device name on fresh install.
     void openDeviceNameSetup().catch(() => console.error('Arbora could not open device name setup.'));
   } else void autosave.scheduleCurrent();
@@ -182,14 +184,14 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   }
 });
 
-const settingsRequests = new Set(['settings-state', 'panel-state', 'set-tree-appearance', 'set-folder-icon', 'set-tree-name-default', 'clear-closed-history']);
+const settingsRequests = new Set(['stack-import', 'settings-state', 'panel-state', 'set-tree-appearance', 'set-folder-icon', 'set-tree-name-default', 'clear-closed-history']);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!settingsRequests.has(message?.type)) return;
   if (sender.tab?.incognito) {
     reply({ ok: false });
     return;
   }
-  handleRequest(message).then((value) => reply({ ok: true, value }), () => reply({ ok: false }));
+  handleRequest(message).then((value) => reply({ ok: true, value }), (error) => reply({ ok: false, error: error?.message }));
   return true;
 });
 
@@ -210,6 +212,21 @@ async function handleRequest(message) {
         treeNameItalicDefault: treeNameItalicDefault ?? false,
         closedCount: countClosedTabs(closed.groups),
       };
+    }
+    case 'stack-import': {
+      // #72: preview, or apply what was previewed. Applying saves what's open first; a failed save changes nothing.
+      const names = message.names && typeof message.names === 'object' ? Object.fromEntries(Object.entries(message.names)
+        .filter(([key, value]) => /^\d+$/.test(key) && typeof value === 'string')) : {};
+      return reciprocity.stackImport({ apply: message.apply === true, token: message.token, names }, async (current) => {
+        const sessions = await openSessionStore();
+        try {
+          await sessions.saveReplacementCopy(current);
+        } catch (error) {
+          throw new Error(`Arbora couldn't save what's open, so nothing was imported: ${error.message}`, { cause: error });
+        } finally {
+          sessions.close();
+        }
+      });
     }
     case 'panel-state':
       await reciprocity.snapshot();

@@ -9,6 +9,7 @@
   "permissions": [
     "alarms",
     "tabs",
+    "tabGroups",
     "webNavigation",
     "sessions",
     "storage",
