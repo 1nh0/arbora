@@ -224,6 +224,47 @@ def check_stack_import(page):
     shot(page, 'full-stack-import')
 
 
+def check_first_run_offer(p, base):
+    """#70: a new installation with native stacks asks once to import them; Not now keeps Dynamic."""
+    for answer in ['Not now', 'Import']:
+        profile = tempfile.mkdtemp()
+        context = p.chromium.launch_persistent_context(
+            profile, channel='chromium', headless=True, has_touch=True, viewport=SIZE,
+            args=[f'--disable-extensions-except={EXT}', f'--load-extension={EXT}'])
+        try:
+            worker = context.service_workers[0] if context.service_workers else context.wait_for_event('serviceworker')
+            eid = worker.url.split('/')[2]
+            blank = list(context.pages)
+            for title in ['Page-S', 'Spare-S', 'Loose-S']:
+                context.new_page().goto(base + title)
+            for tab in blank:
+                tab.close()
+            worker.evaluate("""async () => {
+                const ids = (await chrome.tabs.query({})).filter(t => /Page-S|Spare-S/.test(t.url)).map(t => t.id);
+                await chrome.tabGroups.update(await chrome.tabs.group({tabIds: ids}), {title: 'First stack'});
+            }""")
+            page = open_view(context, eid, False)
+            dialog = page.locator('dialog.sheet')
+            expect(dialog).to_contain_text('Import your 1 stack?')
+            expect(dialog).to_contain_text('First stack (2)')
+            shot(page, 'first-run-offer')
+            sheet(page, answer)
+            expect(dialog).to_have_count(0)
+            if answer == 'Import':
+                expect(page.locator('#managerTree .tree-row', has_text='Imported from Vivaldi')).to_have_count(1)
+                expect(page.locator('#managerTree .tree-row', has_text='First stack')).to_have_count(1)
+            names = sorted(f['name'] for f in state(page)['session']['folders'])
+            assert names == (['First stack', 'Imported from Vivaldi', 'Inbox'] if answer == 'Import' else ['Inbox']), names
+            assert page.evaluate("async () => (await chrome.storage.local.get('arboraAndroidStackOfferV1')).arboraAndroidStackOfferV1") is None
+            page.reload()
+            page.wait_for_selector('#managerTree .tree-row')
+            page.wait_for_timeout(500)
+            expect(dialog).to_have_count(0)  # asked once only
+            assert not page.errors, f'first run ({answer}) errors: {page.errors}'
+        finally:
+            context.close()
+
+
 def main():
     base = start_server()
     profile = tempfile.mkdtemp()
@@ -260,13 +301,16 @@ def main():
             # Same Settings pages in both (see the Android pop-up and Full differences list).
             pages = "[...document.querySelectorAll('[data-settings-section=list] [data-settings-tab]')].map(b => b.textContent.trim())"
             assert popup.evaluate(pages) == full.evaluate(pages), 'pop-up and Dashboard list different Settings pages'
+            assert full.evaluate("async () => (await chrome.storage.local.get('arboraAndroidStackOfferV1')).arboraAndroidStackOfferV1") is None, \
+                'no stacks at the first opening: the offer is dropped'
             check_stack_import(full)
             for page, label in [(popup, 'pop-up'), (full, 'Dashboard')]:
                 assert not page.errors, f'{label} errors: {page.errors}'
         finally:
             context.close()
+        check_first_run_offer(p, base)
     print('PASS: Android pop-up and Dashboard: button bar, New Tree/Folder, Move to…, Tree name style, '
-          'Close and Closed Tabs, search, theme, row spacing, line between Trees, same Settings pages, Import native stacks')
+          'Close and Closed Tabs, search, theme, row spacing, line between Trees, same Settings pages, Import native stacks, first-run stack offer')
 
 
 if __name__ == '__main__':

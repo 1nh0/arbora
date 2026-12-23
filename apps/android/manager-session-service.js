@@ -1076,6 +1076,9 @@
         stacks: stacks.map(entry => ({name: entry.name, count: entry.tabs.length})), loose: entries.length - stacks.length,
         removedTrees: session.folders.filter(folder => folder.type === 'tree').length,
         removedSaved: session.activeTabs.length - keptIds.length, closed: session.closedTabs.length};
+      // #70 first run: the user has made nothing yet (no Trees, no Closed Tabs). Dynamic may hold a few
+      // records of pages that are gone already (a new tab's first blank page); the offer lists them.
+      summary.fresh = summary.removedTrees === 0 && summary.closed === 0;
       if (op.type === 'PREVIEW_STACK_IMPORT') return {...summary, token, expectedRevision: session.revision};
       if (op.confirmed !== true || token !== op.token) fail('The browser tabs, stacks or Tree changed. Preview again.');
       if (blocked) fail(blocked);

@@ -412,6 +412,7 @@ test('#70 Import native stacks: saves first, starts clean, one Tree with a folde
   assert.deepEqual(preview.stacks, [{name: 'Work', count: 2}, {name: 'Unnamed Vivaldi stack', count: 1}]);
   assert.deepEqual([preview.loose, preview.eligible, preview.removedTrees, preview.removedSaved, preview.short, preview.blocked],
     [1, 4, 1, 0, false, null]);
+  assert.equal(preview.fresh, false, 'a Tree of the user’s would be lost: no first-run offer');
   assert.deepEqual(env.storage[KEY].session, before, 'the preview changes nothing');
   await assert.rejects(svc.nativeReview({type: 'APPLY_STACK_IMPORT', token: preview.token, expectedRevision: preview.expectedRevision}), /Preview again/);
   const out = await svc.nativeReview({type: 'APPLY_STACK_IMPORT', token: preview.token, expectedRevision: preview.expectedRevision, confirmed: true});
@@ -443,6 +444,7 @@ test('#70 Import native stacks: a short read warns and applies only when accepte
   const env = browser({tabs: [1, 2, 3, 4, 5, 6].map(id => nativeTab(id, 't' + id))});
   const svc = env.worker();
   await svc.state();
+  assert.equal((await svc.nativeReview({type: 'PREVIEW_STACK_IMPORT'})).fresh, true, 'a new installation: only open tabs, in Dynamic');
   env.tabs = env.tabs.slice(0, 2);
   const short = await svc.nativeReview({type: 'PREVIEW_STACK_IMPORT'});
   assert.deepEqual([short.short, short.lastSeen, short.eligible], [true, 6, 2]);
