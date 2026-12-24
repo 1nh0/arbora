@@ -1,11 +1,8 @@
-// #75 Settings → Sessions: Import Vivaldi session. Reads a session that Vivaldi saved, from its Sessions folder
-// (chosen once, read-only), and rebuilds what's open: one Tree per Workspace, each stack as a folder.
+// #75 Settings → Sessions: Import Vivaldi session. Reads a session that Vivaldi saved and its sessions.json, both
+// picked in an ordinary file dialog, and rebuilds what's open: one Tree per Workspace, each stack as a folder.
+// Not the folder picker: browsers refuse it for their own profile folder ("contains system files"), and the
+// ordinary dialog can't be told where to open, so Settings gives the folder's path to paste.
 import { parseVivaldiSession, savedSessions } from '../shared/vivaldi-session.js';
-import {
-  chooseNativeSessionsFolder, forgetNativeSessionsFolder, nativeSessionsPermission, readNativeSessionsFolder,
-  requestNativeSessionsAccess,
-} from '../shared/native-sessions-folder.js';
-
 const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 function element(tag, text, className) {
@@ -15,40 +12,13 @@ function element(tag, text, className) {
   return node;
 }
 
-const FOLDER_HINT = String.raw`C:\Users\<you>\AppData\Local\Vivaldi\User Data\Default\Sessions`;
+// Windows expands %LOCALAPPDATA% when this is pasted in a file dialog's address bar.
+export const SESSIONS_FOLDER = String.raw`%LOCALAPPDATA%\Vivaldi\User Data\Default\Sessions`;
 
 async function request(message) {
   const reply = await chrome.runtime.sendMessage({ type: 'vivaldi-session-import', ...message });
   if (!reply?.ok) throw new Error(reply?.error || "Arbora couldn't read the tabs open in Vivaldi.");
   return reply.value;
-}
-
-const cancelled = (error) => error?.name === 'AbortError';
-
-// The remembered folder, with read access asked again if needed (this needs the click that started it).
-async function sessionsFolder({ choose = false } = {}) {
-  let directory = choose ? null : await readNativeSessionsFolder().catch(() => null);
-  if (directory && await nativeSessionsPermission(directory) !== 'granted' &&
-    await requestNativeSessionsAccess(directory) !== 'granted') directory = null;
-  return directory ?? chooseNativeSessionsFolder();
-}
-
-// Vivaldi's saved sessions whose files are in the folder, newest first.
-async function listSessions(directory) {
-  let json;
-  try {
-    json = JSON.parse(await (await (await directory.getFileHandle('sessions.json')).getFile()).text());
-  } catch {
-    throw new Error(`This folder isn't Vivaldi's Sessions folder. Choose ${FOLDER_HINT}.`);
-  }
-  const found = [];
-  for (const entry of savedSessions(json)) {
-    try {
-      const file = await (await directory.getFileHandle(entry.filename)).getFile();
-      found.push({ ...entry, file, modified: file.lastModified });
-    } catch { /* listed by Vivaldi, but the file is gone */ }
-  }
-  return found.sort((a, b) => b.modified - a.modified);
 }
 
 function dialogShell(title, className) {
@@ -83,31 +53,6 @@ function show(dialog, form, cancel, onSubmit) {
     dialog.addEventListener('close', () => { dialog.remove(); resolve(result); }, { once: true });
     dialog.showModal();
   });
-}
-
-const when = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-// Pick one of the saved sessions. Resolves with it, or null.
-function pickDialog(list) {
-  const { dialog, form } = dialogShell('Choose a Vivaldi session', 'vivaldi-session-pick');
-  form.append(element('p', 'Sessions saved in Vivaldi, newest first. For the best match, save your open tabs as a session in Vivaldi just before importing.'));
-  const options = element('ul');
-  list.forEach((entry, index) => {
-    const item = element('li');
-    const label = element('label');
-    const radio = element('input');
-    radio.type = 'radio';
-    radio.name = 'vivaldi-session';
-    radio.value = String(index);
-    radio.checked = index === 0;
-    label.append(radio, element('span', entry.title),
-      element('span', ` · ${when(entry.modified)} · ${count(entry.workspaces.length, 'Workspace')}`, 'muted'));
-    item.append(label);
-    options.append(item);
-  });
-  form.append(options);
-  const { cancel } = actions(form, 'Cancel', 'Next');
-  return show(dialog, form, cancel, () => list[Number(form.elements['vivaldi-session'].value)] ?? null);
 }
 
 const stacksText = (stacks) => stacks.map((stack) => `${stack.name} (${stack.count})`).join(', ');
@@ -157,52 +102,86 @@ function previewDialog(plan) {
   return show(dialog, form, cancel, () => Object.fromEntries(fields.map(([tree, input]) => [tree.key, input.value.trim() || tree.name])));
 }
 
+// The two files picked together: the session (.bin) and sessions.json, which holds its title and Workspace names.
+async function readPicked(files) {
+  const sessions = files.filter((file) => /\.bin$/i.test(file.name));
+  const list = files.find((file) => file.name.toLowerCase() === 'sessions.json');
+  if (sessions.length !== 1 || !list || files.length !== 2) {
+    throw new Error(sessions.length > 1
+      ? 'Select only one session (.bin), together with sessions.json.'
+      : 'Select 2 files at once (Ctrl+click): the session you saved (.bin) and sessions.json, both in Vivaldi\'s Sessions folder.');
+  }
+  const [file] = sessions;
+  let saved;
+  try {
+    saved = savedSessions(JSON.parse(await list.text()));
+  } catch {
+    throw new Error("Arbora couldn't read sessions.json. Pick the one in Vivaldi's Sessions folder.");
+  }
+  const entry = saved.find((item) => item.filename.toLowerCase() === file.name.toLowerCase());
+  const parsed = parseVivaldiSession(new Uint8Array(await file.arrayBuffer()));
+  return {
+    title: entry?.title ?? file.name.replace(/\.bin$/i, ''),
+    workspaces: entry?.workspaces ?? [],
+    tabs: parsed.windows.flatMap((window) => window.tabs),
+  };
+}
+
 export function mountVivaldiSessionImport(container, showError) {
-  const section = element('section', null, 'setting');
+  const section = element('section', null, 'setting vivaldi-session-setting');
   section.innerHTML = `<h2>Import Vivaldi session</h2>
+    <p>Rebuilds your Trees from a session saved in Vivaldi: one Tree per Workspace, each stack as a folder. Nothing changes in Vivaldi.</p>
+    <ol>
+      <li>In Vivaldi, save your open tabs as a session: File › Save Open Tabs as a Session.</li>
+      <li>Click <b>Import Vivaldi session</b>. In the file dialog, paste this folder in the address bar: <code data-vivaldi-folder-path></code> <button type="button" class="action" data-vivaldi-copy>Copy path</button></li>
+      <li>Select <b>2 files</b> at once with Ctrl+click: the session you saved (a <code>.bin</code> named with the date and time you saved it) and <code>sessions.json</code>. Then choose Open.</li>
+    </ol>
     <div class="control">
       <button type="button" class="action destructive" data-vivaldi-session>Import Vivaldi session</button>
-      <button type="button" class="action" data-vivaldi-folder>Choose Sessions folder</button>
     </div>
-    <p>Rebuilds your Trees from a session saved in Vivaldi: one Tree per Workspace, each stack as a folder. First, in Vivaldi, save your open tabs as a session (File › Save Open Tabs as a Session). Arbora asks once for Vivaldi's Sessions folder, <code></code>, and only reads it.</p>
+    <input type="file" accept=".bin,.json" multiple hidden data-vivaldi-files>
     <p data-vivaldi-session-status role="status" hidden></p>`;
-  section.querySelector('code').textContent = FOLDER_HINT;
+  section.querySelector('[data-vivaldi-folder-path]').textContent = SESSIONS_FOLDER;
   container.append(section);
-  const buttons = section.querySelectorAll('button');
+  const button = section.querySelector('[data-vivaldi-session]');
+  const input = section.querySelector('[data-vivaldi-files]');
   const status = section.querySelector('[data-vivaldi-session-status]');
   const say = (text) => { status.textContent = text; status.hidden = !text; };
   let busy = false;
-  const exclusive = async (task) => {
+  section.querySelector('[data-vivaldi-copy]').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(SESSIONS_FOLDER);
+      say('Path copied. Paste it in the file dialog\'s address bar.');
+    } catch {
+      say(`Copy this path: ${SESSIONS_FOLDER}`);
+    }
+  });
+  button.addEventListener('click', () => {
     if (busy) return;
-    busy = true;
-    buttons.forEach((button) => { button.disabled = true; });
     showError('');
     say('');
-    try { await task(); } catch (error) { if (!cancelled(error)) showError(error.message); } finally {
-      busy = false;
-      buttons.forEach((button) => { button.disabled = false; });
-    }
-  };
-  const importFrom = async (directory) => {
-    let list;
+    input.value = '';
+    input.click();
+  });
+  input.addEventListener('change', async () => {
+    const files = [...input.files];
+    input.value = '';
+    if (!files.length || busy) return;
+    busy = true;
+    button.disabled = true;
     try {
-      list = await listSessions(directory);
+      const session = await readPicked(files);
+      const plan = await request({ apply: false, session });
+      if (plan.blocked) { say(plan.blocked); return; }
+      const names = await previewDialog(plan);
+      if (!names) return;
+      const result = await request({ apply: true, token: plan.token, names, session });
+      say(`Imported ${count(result.tabs, 'tab')} into ${count(result.trees, 'Tree')} from “${plan.title}”. Open the Arbora panel to see them.`);
     } catch (error) {
-      await forgetNativeSessionsFolder().catch(() => {});
-      throw error;
+      showError(error.message);
+    } finally {
+      busy = false;
+      button.disabled = false;
     }
-    if (!list.length) { say('No saved sessions in this folder. In Vivaldi, save your open tabs as a session first.'); return; }
-    const entry = await pickDialog(list);
-    if (!entry) return;
-    const parsed = parseVivaldiSession(new Uint8Array(await entry.file.arrayBuffer()));
-    const session = { title: entry.title, workspaces: entry.workspaces, tabs: parsed.windows.flatMap((window) => window.tabs) };
-    const plan = await request({ apply: false, session });
-    if (plan.blocked) { say(plan.blocked); return; }
-    const names = await previewDialog(plan);
-    if (!names) return;
-    const result = await request({ apply: true, token: plan.token, names, session });
-    say(`Imported ${count(result.tabs, 'tab')} into ${count(result.trees, 'Tree')} from “${plan.title}”. Open the Arbora panel to see them.`);
-  };
-  section.querySelector('[data-vivaldi-session]').addEventListener('click', () => void exclusive(async () => importFrom(await sessionsFolder())));
-  section.querySelector('[data-vivaldi-folder]').addEventListener('click', () => void exclusive(async () => importFrom(await sessionsFolder({ choose: true }))));
+  });
 }

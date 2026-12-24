@@ -6,21 +6,7 @@ const { vivaldiSessionFile } = require('../vivaldi-session-fixture.cjs');
 
 const page = (title) => `data:text/html,<title>${title}</title>${title}`;
 
-// A fake Sessions folder, as showDirectoryPicker would give it: sessions.json and two saved sessions.
-function folderScript(files) {
-  window.showDirectoryPicker = async () => ({
-    kind: 'directory', name: 'Sessions',
-    queryPermission: async () => 'granted', requestPermission: async () => 'granted',
-    async getFileHandle(name) {
-      if (!Object.hasOwn(files, name)) throw new DOMException('Not found', 'NotFoundError');
-      const { base64, modified } = files[name];
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      return { kind: 'file', name, getFile: async () => new File([bytes], name, { lastModified: modified }) };
-    },
-  });
-}
-
-browserTest('#75 Import Vivaldi session: pick a saved session, preview, one Tree per Workspace', async () => {
+browserTest('#75 Import Vivaldi session: pick the session and sessions.json, preview, one Tree per Workspace', async () => {
   await withExtension(async ({ context, installSettings, panel, origin }) => {
     await installSettings.close();
     await panel.locator('#new-tree:enabled').waitFor();
@@ -35,29 +21,27 @@ browserTest('#75 Import Vivaldi session: pick a saved session, preview, one Tree
       tab(13, 'Synthetic WS Beta', { workspace: 222, customName: 'Synthetic custom Beta' }),
       tab(14, 'Synthetic Closed Since', { workspace: 222 }),
     ] }]);
-    const older = vivaldiSessionFile([{ id: 1, tabs: [tab(11, 'Synthetic Elsewhere', { workspace: 111 })] }]);
     const sessionsJson = { type: 0, children: [
-      { title: 'Synthetic older', filename: 'older.bin', createtime: 1, workspaces: [{ id: 111, name: 'Alpha' }] },
-      { title: 'Synthetic saved', filename: 'saved.bin', createtime: 2, workspaces: [{ id: 222.0, name: 'Beta' }, { id: 111.0, name: 'Alpha' }] },
-      { title: 'Synthetic missing', filename: 'missing.bin', createtime: 3 },
+      { title: 'Synthetic older', filename: '2026-12-01_10_00_00.bin', createtime: 1, workspaces: [{ id: 111, name: 'Old' }] },
+      { title: 'Synthetic saved', filename: '2026-12-24_12_00_00.bin', createtime: 2, workspaces: [{ id: 222.0, name: 'Beta' }, { id: 111.0, name: 'Alpha' }] },
     ] };
-    const files = {
-      'sessions.json': { base64: Buffer.from(JSON.stringify(sessionsJson)).toString('base64'), modified: 3 },
-      'saved.bin': { base64: saved.toString('base64'), modified: Date.UTC(2026, 11, 24, 12) },
-      'older.bin': { base64: older.toString('base64'), modified: Date.UTC(2026, 11, 1, 12) },
-    };
+    const sessionFile = { name: '2026-12-24_12_00_00.bin', mimeType: 'application/octet-stream', buffer: saved };
+    const listFile = { name: 'sessions.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sessionsJson)) };
     const settings = await context.newPage();
-    await settings.addInitScript(folderScript, files);
     await settings.goto(origin + '/src/settings/settings.html#sessions');
 
-    await settings.getByRole('button', { name: 'Import Vivaldi session', exact: true }).click();
-    const pick = settings.getByRole('dialog', { name: 'Choose a Vivaldi session' });
-    await pick.waitFor();
-    const options = await pick.getByRole('radio').evaluateAll((radios) => radios.map((radio) => [radio.checked, radio.parentElement.textContent]));
-    assert.equal(options.length, 2, 'a session whose file is gone is not listed');
-    assert.match(options[0][1], /^Synthetic saved · .* · 2 Workspaces$/);
-    assert.deepEqual([options[0][0], /^Synthetic older/.test(options[1][1])], [true, true], 'newest first, and chosen');
-    await pick.getByRole('button', { name: 'Next', exact: true }).click();
+    const section = settings.locator('.vivaldi-session-setting');
+    assert.match(await section.textContent(), /%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Sessions.*2 files/s);
+    if (process.env.ARBORA_SHOTS) await section.screenshot({ path: require('node:path').join(process.env.ARBORA_SHOTS, 'windows-vivaldi-session-section.png') });
+    const pick = async (files) => {
+      const [chooser] = await Promise.all([settings.waitForEvent('filechooser'),
+        settings.getByRole('button', { name: 'Import Vivaldi session', exact: true }).click()]);
+      assert.ok(chooser.isMultiple(), 'the dialog takes 2 files at once');
+      await chooser.setFiles(files);
+    };
+    await pick([sessionFile]);
+    await settings.getByText(/^Select 2 files at once \(Ctrl\+click\)/).waitFor();
+    await pick([sessionFile, listFile]);
 
     const preview = settings.getByRole('dialog', { name: 'Import “Synthetic saved”?' });
     await preview.waitFor();

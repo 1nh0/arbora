@@ -78,7 +78,6 @@ src/shared/indexed-db.js
 src/shared/live-client.js
 src/shared/live-model.js
 src/shared/live-state.js
-src/shared/native-sessions-folder.js
 src/shared/page-zoom.js
 src/shared/placeholder.js
 src/shared/private-window.js
