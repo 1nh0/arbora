@@ -25,6 +25,7 @@ src/background/restore-closed.js
 src/background/service-worker.js
 src/background/session-autosave.js
 src/background/session-management.js
+src/background/stack-import.js
 src/background/timing.js
 src/background/tree-operations.js
 src/background/tree-panel-service.js
@@ -61,6 +62,7 @@ src/settings/session-settings.js
 src/settings/settings.css
 src/settings/settings.html
 src/settings/settings.js
+src/settings/stack-import-settings.js
 src/settings/sync-folder-settings.js
 src/settings/tree-appearance.js
 src/shared/appearance.css
