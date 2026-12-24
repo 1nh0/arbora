@@ -1,5 +1,5 @@
 import { encodeBase64 } from '../shared/session-crypto.js';
-import { isPanelTab } from './native-tab-filter.js';
+import { isPanelTab, readNativeWindows } from './native-tab-filter.js';
 import { measure } from './experiment-timing.js';
 import { placementInventory, checkRestartPlacement } from './restart-placement.js';
 import { activateTab, createFolder, createTab, createWindow, FOLDER_DEPTH_ERROR, MAX_FOLDER_DEPTH, seedLastActive, windowTitles } from '../shared/live-model.js';
@@ -498,7 +498,7 @@ export function startReciprocity(browser, liveState, {
   }
 
   function getNativeWindows() {
-    return browser.windows.getAll({ ...NORMAL_WINDOWS, populate: true });
+    return readNativeWindows(browser);
   }
 
   // --D-- LT17: an extension panel can fire onCreated without being listed by tabs.query.
@@ -746,7 +746,7 @@ export function startReciprocity(browser, liveState, {
 
   async function change(edit, { bindings = false, reveal, saved, nativeWindows, waitForSave = false } = {}) {
     const changeStarted = performance.now();
-    const native = incognito ? [] : nativeWindows ?? (bindings ? await getNativeWindows().catch(() => []) : []);
+    const native = incognito ? [] : nativeWindows ?? (bindings ? await browser.windows.getAll({ ...NORMAL_WINDOWS, populate: true }).catch(() => []) : []);
     if (bindings && !nativeWindows) T.add('readWindowsMs', performance.now() - changeStarted);
     const saveStarted = performance.now();
     const save = state.update((draft) => {
