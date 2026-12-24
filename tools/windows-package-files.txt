@@ -28,6 +28,7 @@ src/background/session-management.js
 src/background/timing.js
 src/background/tree-operations.js
 src/background/tree-panel-service.js
+src/background/vivaldi-session-import.js
 src/panel/context-menus.js
 src/panel/edit-claim.js
 src/panel/feedback.js
@@ -63,6 +64,7 @@ src/settings/settings.html
 src/settings/settings.js
 src/settings/sync-folder-settings.js
 src/settings/tree-appearance.js
+src/settings/vivaldi-session-settings.js
 src/shared/appearance.css
 src/shared/appearance.js
 src/shared/click-actions.js
@@ -76,7 +78,6 @@ src/shared/indexed-db.js
 src/shared/live-client.js
 src/shared/live-model.js
 src/shared/live-state.js
-src/shared/native-sessions-folder.js
 src/shared/page-zoom.js
 src/shared/placeholder.js
 src/shared/private-window.js
@@ -96,6 +97,7 @@ src/shared/synced-restore.js
 src/shared/tab-views.js
 src/shared/tree-actions.js
 src/shared/tree-icons.js
+src/shared/vivaldi-session.js
 src/sync/sync-client.js
 src/sync/sync-engine.js
 src/sync/sync-files.js

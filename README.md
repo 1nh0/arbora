@@ -53,6 +53,7 @@ Arbora is a hobby project that I build with the help of AI tools. A few things t
 - **Closing a Tree:** only a Tree with no tabs can be closed. Empty folders inside it don't count.
 - **Private windows:** work in Arbora like normal windows, but are never saved or synced.
 - **Settings backup:** download your settings to a file and restore them later.
+- **Import Vivaldi session:** turn a saved Vivaldi session into Trees, one per Workspace with its name and icon, and its tab stacks as folders.
 
 ### Android (pop-up and Dashboard)
 
@@ -124,7 +125,7 @@ More on installing extensions in Vivaldi for Android: [Extensions on Android](ht
 
 The [how-to guide](HOWTO.md) walks through first use on each platform.
 
-You can convert a saved Vivaldi session into Arbora, so you don't have to organise everything again. The [Vivaldi converter guide](Arbora_Vivaldi_Converter_Guide.md) explains how.
+You don't have to organise everything again. On Windows, **Settings › Sessions › Import Vivaldi session** turns your Vivaldi Workspaces and tab stacks into Trees and folders; the [how-to guide](HOWTO.md#3-make-your-first-tree) shows the steps.
 
 ## Updates
 

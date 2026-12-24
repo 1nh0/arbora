@@ -126,9 +126,16 @@ button.sync-remove { color: #c62828; margin-inline-start: auto; }
 #debug .setting label { font-weight: normal; }
 #debug .hint { margin: 0; color: var(--muted); }
 
-/* #72 Import native stacks preview */
-.stack-import { max-width: 560px; max-height: 85vh; overflow: auto; }
-.stack-import h3 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
-.stack-import ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.stack-import label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.stack-import input[type=text] { flex: 1; min-width: 0; }
+/* #75 Import Vivaldi session preview */
+.vivaldi-session-import { max-width: 560px; max-height: 85vh; overflow: auto; }
+.vivaldi-session-import h3 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+.vivaldi-session-import ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.vivaldi-session-import label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.vivaldi-session-import input[type=text] { flex: 1; min-width: 0; }
+.vivaldi-session-import .tree-icon { width: 18px; height: 18px; flex: none; text-align: center; line-height: 18px; }
+.vivaldi-session-import p.muted { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+.vivaldi-session-import p.warning { color: #b3261e; }
+.vivaldi-session-setting ol { margin: 4px 0 10px; padding-left: 20px; }
+.vivaldi-session-setting li { margin: 6px 0; }
+.vivaldi-session-setting code { user-select: all; }
+.vivaldi-session-setting li .action { margin-left: 6px; padding: 2px 8px; }

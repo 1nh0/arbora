@@ -7,7 +7,7 @@ import {
 import { confirmAction } from '../panel/feedback.js';
 import { setupTreeAppearance } from './tree-appearance.js';
 import { mountSessionSettings } from './session-settings.js';
-import { mountStackImport } from './stack-import-settings.js';
+import { mountVivaldiSessionImport } from './vivaldi-session-settings.js';
 import { mountSyncFolderSettings } from './sync-folder-settings.js';
 import { readRestoreMode, restoreModeKey } from '../shared/debug-settings.js';
 
@@ -240,7 +240,7 @@ if ((await chrome.windows.getCurrent()).incognito) {
   setupRestoreMode().catch(() => showError("Arbora couldn't read Restore mode."));
   mountSessionSettings(document.querySelector('#sessions'), showError)
     .then(({ refresh, configuration }) => {
-      void mountStackImport(document.querySelector('#sessions'), showError);
+      mountVivaldiSessionImport(document.querySelector('#sessions'), showError);
       return mountSyncFolderSettings(document.querySelector('#sync'), {
         showError, refreshSessions: refresh, sessionConfiguration: configuration,
       });

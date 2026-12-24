@@ -33,7 +33,15 @@ Click Arbora's icon in Vivaldi's panel bar. Your open tabs appear in the **Dynam
 
 New tabs that you open from a page land in that page's folder, so a Tree tends to stay tidy once you've set it up.
 
-**Already use Vivaldi's tab stacks?** Go to **Settings › Sessions › Import native stacks**. Arbora shows a preview first, where you can rename the stacks, then saves what's open and gives each window one Tree, **Imported from Vivaldi**, with each stack as a folder. Nothing changes in Vivaldi. A new installation offers this once when you have stacks. Workspaces aren't available to extensions, so they aren't imported.
+**Already use Vivaldi's Workspaces or tab stacks?** Import them once, so each Workspace becomes a Tree:
+
+1. In Vivaldi, choose **File › Save Open Tabs as a Session**, with all windows and Workspaces. Keep those tabs open.
+2. In Arbora, open **Settings › Sessions** and click **Import Vivaldi session**.
+3. In the file dialog, paste `%LOCALAPPDATA%\Vivaldi\User Data\Default\Sessions` in the address bar and press Enter. **Copy path** in Settings copies it for you.
+4. Select **2 files** at once with Ctrl+click: the session you saved (a `.bin` named with the date and time you saved it) and `sessions.json`, which holds the Workspace names and icons. Click **Open**.
+5. Check the preview: one Tree per Workspace, with its icon, and its stacks as folders. You can rename the Trees here. Click **Import**.
+
+Arbora saves what's open first, then rebuilds each window. Each Tree gets its Workspace's emoji, or Vivaldi's own icon in grey. Tabs that are in no Workspace, or that aren't in that session, stay in Dynamic. Nothing changes in Vivaldi.
 
 <img src="docs/images/windows-trees.png" width="320" alt="The Arbora panel in Vivaldi for Windows, with tabs grouped into the Dynamic, Work and AI Trees and nested folders">
 

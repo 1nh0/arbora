@@ -14,6 +14,7 @@ import { openPrivateState } from './private-state.js';
 import { createPageZoom } from './page-zoom.js';
 import { startSync } from '../sync/sync-worker.js';
 import { timing } from './timing.js';
+import { sessionFromMessage } from './vivaldi-session-import.js';
 
 createPageZoom(chrome);
 
@@ -165,8 +166,6 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
   startSessionFiles();
   if (reason === 'install') {
     copyAtStartup();
-    // #72: a new installation offers, once, to import Vivaldi's native stacks (Settings, stack-import-settings.js).
-    void chrome.storage.local.set({ stackImportOffer: { pending: true } }).catch(() => {});
     // FI9: show the new ID and ask for the device name on fresh install.
     void openDeviceNameSetup().catch(() => console.error('Arbora could not open device name setup.'));
   } else void autosave.scheduleCurrent();
@@ -184,7 +183,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   }
 });
 
-const settingsRequests = new Set(['stack-import', 'settings-state', 'panel-state', 'set-tree-appearance', 'set-folder-icon', 'set-tree-name-default', 'clear-closed-history']);
+const settingsRequests = new Set(['vivaldi-session-import', 'settings-state', 'panel-state', 'set-tree-appearance', 'set-folder-icon', 'set-tree-name-default', 'clear-closed-history']);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!settingsRequests.has(message?.type)) return;
   if (sender.tab?.incognito) {
@@ -213,11 +212,12 @@ async function handleRequest(message) {
         closedCount: countClosedTabs(closed.groups),
       };
     }
-    case 'stack-import': {
-      // #72: preview, or apply what was previewed. Applying saves what's open first; a failed save changes nothing.
+    case 'vivaldi-session-import': {
+      // #75: preview, or apply what was previewed. Applying saves what's open first; a failed save changes nothing.
       const names = message.names && typeof message.names === 'object' ? Object.fromEntries(Object.entries(message.names)
         .filter(([key, value]) => /^\d+$/.test(key) && typeof value === 'string')) : {};
-      return reciprocity.stackImport({ apply: message.apply === true, token: message.token, names }, async (current) => {
+      const op = { apply: message.apply === true, token: message.token, names };
+      const saveFirst = async (current) => {
         const sessions = await openSessionStore();
         try {
           await sessions.saveReplacementCopy(current);
@@ -226,7 +226,8 @@ async function handleRequest(message) {
         } finally {
           sessions.close();
         }
-      });
+      };
+      return reciprocity.sessionImport(op, sessionFromMessage(message.session), saveFirst);
     }
     case 'panel-state':
       await reciprocity.snapshot();
