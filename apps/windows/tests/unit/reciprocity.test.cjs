@@ -1502,3 +1502,28 @@ test('CR1: closing a folder files it with its subtree in Closed and does not fil
   assert.deepEqual(item.children[1].children[0].path, ['Default', 'Synthetic folder', 'Synthetic nested']);
   await assert.rejects(engine.run({ type: 'close-folder', ids: [window.trees[0].id] }), /Expected an open folder/);
 });
+
+test('#74: startup and session preview ignore an unlisted panel sharing a real tab URL', async () => {
+  const url = 'https://example.org/shared';
+  const initialTabs = new Map([1, 2].map(id =>
+    [id, nativeTab({ id, index: id - 1, windowId: 1, active: id === 2, url })]));
+  const { engine, stored } = await setup({ initialTabs, unlistedTabIds: new Set([1]), startupUrl: url });
+  const snapshot = await engine.snapshot();
+  assert.equal(snapshot.windows[0].trees[0].children.length, 1);
+  assert.deepEqual(stored.reciprocityBindings.tabs.map(([id]) => id), [2]);
+  assert.deepEqual(snapshot.closed.groups, []);
+  const preview = await engine.sessionImport({}, { tabs: [{ url }], workspaces: [] });
+  assert.equal(preview.windows[0].tabs, 1);
+  assert.equal(preview.windows[0].matched, 1);
+});
+
+test('#74: worker wake forgets a previously bound unlisted panel without recording a close', async () => {
+  const initial = await setup();
+  initial.add({ id: 2, windowId: 1, index: 1 });
+  await initial.engine.snapshot();
+  const { engine } = await setup({ state: initial.state, stored: initial.stored,
+    initialTabs: initial.nativeTabs, unlistedTabIds: new Set([2]) });
+  const snapshot = await engine.snapshot();
+  assert.equal(snapshot.windows[0].trees[0].children.length, 1);
+  assert.deepEqual(snapshot.closed.groups, []);
+});
