@@ -2,6 +2,8 @@
 
 Version 0.3 · 2026-12-15
 
+> **On Windows, you don't need this script.** Arbora can import a saved Vivaldi session itself: **Settings › Sessions › Import Vivaldi session** (steps in the [how-to guide](HOWTO.md#3-make-your-first-tree)). Use the script if you want an `.arbora` file you can keep or open elsewhere.
+
 ## What it does
 
 The script turns a saved Vivaldi session into a file that Arbora can import. It only reads your Vivaldi files and never changes them.
