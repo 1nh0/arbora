@@ -33,6 +33,8 @@ Click Arbora's icon in Vivaldi's panel bar. Your open tabs appear in the **Dynam
 
 New tabs that you open from a page land in that page's folder, so a Tree tends to stay tidy once you've set it up.
 
+**Already use Vivaldi's tab stacks?** Go to **Settings › Sessions › Import native stacks**. Arbora shows a preview first, where you can rename the stacks, then saves what's open and gives each window one Tree, **Imported from Vivaldi**, with each stack as a folder. Nothing changes in Vivaldi. A new installation offers this once when you have stacks. Workspaces aren't available to extensions, so they aren't imported.
+
 <img src="docs/images/windows-trees.png" width="320" alt="The Arbora panel in Vivaldi for Windows, with tabs grouped into the Dynamic, Work and AI Trees and nested folders">
 
 *Trees and folders in the Arbora panel.*
@@ -92,6 +94,8 @@ Everything is in both: the pop-up and the Dashboard have the same features, only
 4. To change how Arbora looks (light or dark, text size, row spacing, the line between Trees), go to **Settings › Appearance**.
 
 A blue dot marks the tab you're looking at.
+
+**Already use Vivaldi's tab stacks?** Go to **Settings › Sessions and Backups › Import native stacks**. After a preview, Arbora saves your session and puts your open tabs in one Tree, **Imported from Vivaldi**, with each stack as a folder. Nothing changes in Vivaldi. A new installation offers this once when you have stacks.
 
 ### 4. Bring back tabs that aren't open
 
