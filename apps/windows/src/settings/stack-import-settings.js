@@ -82,7 +82,7 @@ async function importStacks(plan, names) {
   return `Imported ${count(result.tabs, 'tab')} and ${count(result.stacks, 'stack')} into “${TREE}”. Open the Arbora panel to see them.`;
 }
 
-export function mountStackImport(container, showError, { retryMs = 3000, attempts = 10 } = {}) {
+export function mountStackImport(container, showError, { retryMs = 3000, attempts = 60 } = {}) {
   const section = element('section', null, 'setting');
   section.innerHTML = `<h2>Import native stacks</h2>
     <button type="button" class="action destructive" data-stack-import>Import native stacks</button>
@@ -109,12 +109,15 @@ export function mountStackImport(container, showError, { retryMs = 3000, attempt
   }));
 
   // First run: ask once, when Vivaldi has stacks and there is nothing of the user's to lose. While the read isn't
-  // settled (tabs still arriving after the installation), try again a few times, and at the next opening.
+  // settled (tabs still arriving after the installation; many tabs take a while), keep trying for a few minutes,
+  // again whenever this page is shown, and at the next opening.
+  let retry;
   async function offer(left) {
+    clearTimeout(retry);
     if (!(await chrome.storage.local.get(OFFER))[OFFER]?.pending) return;
     const plan = await request({ apply: false });
     if (plan.blocked) {
-      if (left > 1) setTimeout(() => void exclusive(() => offer(left - 1)), retryMs);
+      if (left > 1) retry = setTimeout(() => void exclusive(() => offer(left - 1)), retryMs);
       return;
     }
     await chrome.storage.local.remove(OFFER);
@@ -122,5 +125,8 @@ export function mountStackImport(container, showError, { retryMs = 3000, attempt
     const names = await previewDialog(plan, { offer: true });
     if (names) say(await importStacks(plan, names));
   }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void exclusive(() => offer(attempts));
+  });
   return exclusive(() => offer(attempts));
 }

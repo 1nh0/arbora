@@ -451,7 +451,9 @@ export function startReciprocity(browser, liveState, {
       const read = async () => {
         if (paused || startupRestoring || experimentReplacing) return { blocked: 'Arbora is still restoring tabs. Try again when it has finished.' };
         if (!browser.tabGroups?.query) return { blocked: 'Vivaldi did not report its stacks.' };
-        const [native, groups] = await Promise.all([getNativeWindows(), browser.tabGroups.query({})]);
+        // Vivaldi leaves groupId out of windows.getAll({populate}) tabs; tabs.query reports it.
+        const [native, groups, listed] = await Promise.all([getNativeWindows(), browser.tabGroups.query({}), browser.tabs.query({})]);
+        const groupOf = new Map(listed.map((tab) => [tab.id, tab.groupId]));
         const current = state.snapshot();
         const titles = windowTitles(current.windows.filter(({ id }) => [...windows.values()].includes(id)));
         const bound = new Map(native.filter(tracksWindow).map((window) => [windows.get(window.id), window]));
@@ -461,7 +463,7 @@ export function startReciprocity(browser, liveState, {
         const planned = current.windows.filter(({ id }) => bound.has(id)).map((model) => ({
           id: model.id, title: titles.get(model.id), trees: model.trees,
           entries: browserTabsInOrder(bound.get(model.id)).filter(tracksTab)
-            .map((tab) => ({ nativeId: tab.id, nodeId: tabs.get(tab.id)?.id, groupId: tab.groupId })),
+            .map((tab) => ({ nativeId: tab.id, nodeId: tabs.get(tab.id)?.id, groupId: groupOf.get(tab.id) ?? tab.groupId })),
         }));
         const plan = planStackImport(planned, new Map(groups.map((group) => [group.id, group.title ?? ''])));
         return { ...plan, token: await planToken(plan) };

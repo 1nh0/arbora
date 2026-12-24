@@ -16,6 +16,10 @@ browserTest('#72 Import native stacks: first-run offer, preview with renaming, o
     await worker.evaluate(async () => {
       const ids = (await chrome.tabs.query({})).filter((tab) => /Synthetic Stack/.test(tab.title)).map((tab) => tab.id);
       await chrome.tabGroups.update(await chrome.tabs.group({ tabIds: ids }), { title: 'Synthetic stack' });
+      // Like Vivaldi 8.3: windows.getAll({populate}) tabs carry no groupId; only tabs.query reports it.
+      const getAll = chrome.windows.getAll.bind(chrome.windows);
+      chrome.windows.getAll = async (...args) => (await getAll(...args))
+        .map((window) => ({ ...window, tabs: window.tabs?.map(({ groupId, ...tab }) => tab) }));
     });
     const offered = await worker.evaluate(async () => (await chrome.storage.local.get('stackImportOffer')).stackImportOffer);
     assert.deepEqual(offered, { pending: true }, 'a new installation keeps the offer until Settings can show it');
