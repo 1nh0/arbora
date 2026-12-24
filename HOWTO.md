@@ -33,9 +33,7 @@ Click Arbora's icon in Vivaldi's panel bar. Your open tabs appear in the **Dynam
 
 New tabs that you open from a page land in that page's folder, so a Tree tends to stay tidy once you've set it up.
 
-**Already use Vivaldi's tab stacks?** Go to **Settings › Sessions › Import native stacks**. Arbora shows a preview first, where you can rename the stacks, then saves what's open and gives each window one Tree, **Imported from Vivaldi**, with each stack as a folder. Nothing changes in Vivaldi. A new installation offers this once when you have stacks. Vivaldi doesn't tell extensions about Workspaces, so for those use **Import Vivaldi session**.
-
-**Use Vivaldi's Workspaces?** First, in Vivaldi, save your open tabs as a session (**File › Save Open Tabs as a Session**). Then go to **Settings › Sessions › Import Vivaldi session**. The first time, choose Vivaldi's Sessions folder, `C:\Users\<you>\AppData\Local\Vivaldi\User Data\Default\Sessions`. Arbora only reads it. Pick the session you saved. The preview shows one Tree per Workspace, with its stacks as folders, and you can rename the Trees. Arbora saves what's open first, then rebuilds each window. Tabs that are in no Workspace, or that aren't in that session, stay in Dynamic. Nothing changes in Vivaldi.
+**Already use Vivaldi's Workspaces or tab stacks?** First, in Vivaldi, save your open tabs as a session (**File › Save Open Tabs as a Session**). Then go to **Settings › Sessions › Import Vivaldi session**. The first time, choose Vivaldi's Sessions folder, `C:\Users\<you>\AppData\Local\Vivaldi\User Data\Default\Sessions`. Arbora only reads it. Pick the session you saved. The preview shows one Tree per Workspace, with its stacks as folders, and you can rename the Trees. Arbora saves what's open first, then rebuilds each window. Tabs that are in no Workspace, or that aren't in that session, stay in Dynamic. Nothing changes in Vivaldi.
 
 <img src="docs/images/windows-trees.png" width="320" alt="The Arbora panel in Vivaldi for Windows, with tabs grouped into the Dynamic, Work and AI Trees and nested folders">
 

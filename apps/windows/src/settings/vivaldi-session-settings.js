@@ -5,7 +5,15 @@ import {
   chooseNativeSessionsFolder, forgetNativeSessionsFolder, nativeSessionsPermission, readNativeSessionsFolder,
   requestNativeSessionsAccess,
 } from '../shared/native-sessions-folder.js';
-import { count, element } from './stack-import-settings.js';
+
+const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
 
 const FOLDER_HINT = String.raw`C:\Users\<you>\AppData\Local\Vivaldi\User Data\Default\Sessions`;
 
@@ -106,14 +114,14 @@ const stacksText = (stacks) => stacks.map((stack) => `${stack.name} (${stack.cou
 
 // The preview: each window, its Trees with a name field each and their stacks. Resolves with the names, or null.
 function previewDialog(plan) {
-  const { dialog, form } = dialogShell(`Import “${plan.title}”?`, 'stack-import vivaldi-session-import');
+  const { dialog, form } = dialogShell(`Import “${plan.title}”?`, 'vivaldi-session-import');
   form.append(element('p', `Arbora saves what's open, then rebuilds each window from this Vivaldi session: one Tree per Workspace, each stack as a folder. ${plan.matched} of your ${count(plan.tabs, 'open tab')} ${plan.matched === 1 ? 'is' : 'are'} in it.`));
   if (plan.matched < plan.tabs / 2) {
     form.append(element('p', 'Most of your open tabs are not in this session. In Vivaldi, save your open tabs as a session, then import that one.', 'warning'));
   }
   const fields = [];
   for (const window of plan.windows) {
-    const section = element('section', null, 'stack-import-window');
+    const section = element('section', null, 'vivaldi-session-window');
     section.append(element('h3', `${window.title}: ${count(window.tabs, 'tab')}`));
     const list = element('ul');
     for (const tree of window.trees) {

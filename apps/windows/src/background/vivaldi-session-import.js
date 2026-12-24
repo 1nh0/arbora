@@ -1,11 +1,48 @@
-// #75: Import a Vivaldi session. A session that Vivaldi saved knows each tab's Workspace and stack, which the
-// extension API doesn't give. Its tabs are matched to the tabs open now by address, in order, and each open
-// window is rebuilt: one Tree per Workspace (in Vivaldi's order), each stack as a folder, in Vivaldi's tab
-// order. Dynamic keeps the tabs that are in no Workspace or not in the session. As in #72, tab nodes are moved,
-// never recreated, and nothing is opened, closed or moved in Vivaldi.
+// #75: Import a Vivaldi session. Vivaldi doesn't tell extensions about Workspaces, but a session it saved
+// knows each tab's Workspace and stack. Its tabs are matched to the tabs open now by address, in order, and
+// each open window is rebuilt: one Tree per Workspace (in Vivaldi's order), each stack as a folder, in Vivaldi's
+// tab order. Dynamic keeps the tabs that are in no Workspace or not in the session. Tab nodes are moved, never
+// recreated, so every native binding stays valid, and nothing is opened, closed or moved in Vivaldi.
 import { createFolder, createTree } from '../shared/live-model.js';
-import { findNode } from './tree-operations.js';
-import { CATCHING_UP, NAME_LIMIT, cleanName, stackName, windowTabs } from './stack-import.js';
+import { findNode, tabsInOrder } from './tree-operations.js';
+
+export const NAME_LIMIT = 128;
+
+export function hostOf(url) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return /^(https?|ftp):$/.test(protocol) ? hostname.replace(/^www\./, '') : '';
+  } catch {
+    return '';
+  }
+}
+
+// A renamed stack keeps its name. The session file doesn't hold the name Vivaldi shows for the others, so they
+// take the website all their tabs share, else the first tab's website, else the first tab's title.
+export function stackName(title, nodes) {
+  const named = typeof title === 'string' ? title.trim() : '';
+  if (named) return { name: named.slice(0, NAME_LIMIT), named: true };
+  const hosts = nodes.map((node) => hostOf(node.url));
+  const shared = hosts[0] && hosts.every((host) => host === hosts[0]) ? hosts[0] : '';
+  const name = shared || hosts.find(Boolean) || String(nodes[0]?.customName || nodes[0]?.title || '').trim().slice(0, 40) || 'Stack';
+  return { name, named: false };
+}
+
+export function cleanName(value, fallback) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name ? name.slice(0, NAME_LIMIT) : fallback;
+}
+
+export const CATCHING_UP = 'Arbora is still catching up with the tabs open in Vivaldi. Try again in a moment.';
+
+// The window's tab nodes by ID, and whether Vivaldi's tabs and the model's tab nodes are the same set.
+export function windowTabs(window) {
+  const nodes = new Map([...tabsInOrder(window.trees)].map((node) => [node.id, node]));
+  const listed = window.entries.map((entry) => entry.nodeId);
+  const settled = !listed.some((id) => !id) && new Set(listed).size === listed.length && listed.length === nodes.size &&
+    listed.every((id) => nodes.has(id));
+  return { nodes, listed, settled };
+}
 
 const LIMITS = { tabs: 10000, workspaces: 1000, url: 8192, text: 1024 };
 const DYNAMIC = '';

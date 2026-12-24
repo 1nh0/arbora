@@ -101,3 +101,15 @@ test('#75 blocks until Arbora has caught up, and when nothing open is in the ses
   assert.deepEqual(cleaned, { title: 'Vivaldi session', workspaces: [],
     tabs: [{ url: 'https://ok.example/', workspace: null, group: null, groupTitle: null, customName: null }] });
 });
+
+test('#75 a stack not renamed in Vivaldi takes the website its tabs share, else the first one', async () => {
+  const [, , { planSessionImport, sessionFromMessage }] = await modules;
+  const { window } = await fixture();
+  const session = sessionFromMessage({ title: 'Saved', workspaces: [{ key: '1', name: 'One' }], tabs: [
+    { url: 'https://a1.example/', workspace: '1', group: 's' }, { url: 'https://a2.example/', workspace: '1', group: 's' },
+    { url: 'https://b.example/', workspace: '1', group: 't' },
+  ] });
+  const [tree] = planSessionImport([window], session).windows[0].trees;
+  assert.deepEqual(tree.stacks.map(({ name, named, count }) => [name, named, count]),
+    [['a1.example', false, 2], ['b.example', false, 1]]);
+});

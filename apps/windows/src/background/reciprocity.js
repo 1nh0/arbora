@@ -3,7 +3,6 @@ import { isPanelTab } from './native-tab-filter.js';
 import { measure } from './experiment-timing.js';
 import { placementInventory, checkRestartPlacement } from './restart-placement.js';
 import { activateTab, createFolder, createTab, createWindow, FOLDER_DEPTH_ERROR, MAX_FOLDER_DEPTH, seedLastActive, windowTitles } from '../shared/live-model.js';
-import { applyStackImport, planStackImport, planToken } from './stack-import.js';
 import { applySessionImport, planSessionImport, sessionPlanToken } from './vivaldi-session-import.js';
 import { closedGroupKeys, closedSources, countClosedItems, countTabs } from '../shared/closed-history.js';
 import { needsConfirmation, normalizePreferences, normalizeViewVisibility } from '../shared/settings-preferences.js';
@@ -447,22 +446,7 @@ export function startReciprocity(browser, liveState, {
     },
     // #72 Import native stacks: `op.apply` false previews; true applies the previewed `op.token`, after `beforeApply`
     // (the session save) succeeds. Vivaldi is only read: no tab is opened, closed, moved or regrouped.
-    stackImport: (op, beforeApply) => enqueue(async () => {
-      const read = async () => {
-        if (!browser.tabGroups?.query) return { blocked: 'Vivaldi did not report its stacks.' };
-        const [open, groups] = await Promise.all([importWindows(), browser.tabGroups.query({})]);
-        if (open.blocked) return open;
-        const plan = planStackImport(open.planned, new Map(groups.map((group) => [group.id, group.title ?? ''])));
-        return { ...plan, token: await planToken(plan) };
-      };
-      const plan = await read();
-      const summary = ({ windows: list = [], ...rest }) => ({ ...rest,
-        windows: list.map(({ id, title, tabs: count, stacks, loose, removedTrees }) => ({ id, title, tabs: count, stacks, loose, removedTrees })) });
-      if (!op?.apply) return summary(plan);
-      const treeIds = await applyImport(plan, op, beforeApply, (draft) => applyStackImport(draft, plan, op.names ?? {}));
-      return { tabs: plan.tabs, stacks: plan.stacks, treeIds };
-    }, false),
-    // #75: the same, from a session that Vivaldi saved (parsed in Settings): one Tree per Workspace.
+    // #75: Import Vivaldi session (parsed in Settings): one Tree per Workspace, stacks as folders.
     sessionImport: (op, session, beforeApply) => enqueue(async () => {
       const open = await importWindows();
       const plan = open.blocked ? open : planSessionImport(open.planned, session);
@@ -481,13 +465,11 @@ export function startReciprocity(browser, liveState, {
     pause() { paused = true; },
   };
 
-  // #72/#75: the open windows with their Vivaldi tabs in order, for an import to plan from; or why not now.
+  // #75: the open windows with their Vivaldi tabs in order, for the import to plan from; or why not now.
   async function importWindows() {
     if (incognito) throw new Error('This action is unavailable.');
     if (paused || startupRestoring || experimentReplacing) return { blocked: 'Arbora is still restoring tabs. Try again when it has finished.' };
-    // Vivaldi leaves groupId out of windows.getAll({populate}) tabs; tabs.query reports it.
-    const [native, listed] = await Promise.all([getNativeWindows(), browser.tabs.query({})]);
-    const groupOf = new Map(listed.map((tab) => [tab.id, tab.groupId]));
+    const native = await getNativeWindows();
     const current = state.snapshot();
     const titles = windowTitles(current.windows.filter(({ id }) => [...windows.values()].includes(id)));
     const bound = new Map(native.filter(tracksWindow).map((window) => [windows.get(window.id), window]));
@@ -497,14 +479,14 @@ export function startReciprocity(browser, liveState, {
     return { planned: current.windows.filter(({ id }) => bound.has(id)).map((model) => ({
       id: model.id, title: titles.get(model.id), trees: model.trees,
       entries: browserTabsInOrder(bound.get(model.id)).filter(tracksTab)
-        .map((tab) => ({ nativeId: tab.id, nodeId: tabs.get(tab.id)?.id, groupId: groupOf.get(tab.id) ?? tab.groupId })),
+        .map((tab) => ({ nativeId: tab.id, nodeId: tabs.get(tab.id)?.id })),
     })) };
   }
 
   // Applies what the preview showed: refuses when a second read differs, saves what's open first.
   async function applyImport(plan, op, beforeApply, apply) {
     if (plan.blocked) throw new Error(plan.blocked);
-    if (op.token !== plan.token) throw new Error('The tabs, stacks or Trees changed since the preview. Preview again.');
+    if (op.token !== plan.token) throw new Error('The tabs or Trees changed since the preview. Preview again.');
     await beforeApply?.(snapshot());
     let treeIds, saved;
     await change((draft) => { treeIds = apply(draft); }, { saved: (promise) => { saved = promise; } });
