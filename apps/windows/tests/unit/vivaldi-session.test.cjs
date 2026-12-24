@@ -1,0 +1,103 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { vivaldiSessionFile } = require('../vivaldi-session-fixture.cjs');
+
+const modules = Promise.all([
+  import('../../src/shared/vivaldi-session.js'),
+  import('../../src/shared/live-model.js'),
+  import('../../src/background/vivaldi-session-import.js'),
+]);
+
+const PLACEHOLDER = 'chrome-extension://abcdefghijklmnop/src/placeholder/placeholder.html?url=https%3A%2F%2Fparked.example%2F&title=Parked';
+
+test('#75 reads Vivaldi session files: Workspaces, stacks, custom titles, placeholders; panels left out', async () => {
+  const [{ parseVivaldiSession, savedSessions }] = await modules;
+  const bytes = vivaldiSessionFile([{ id: 5, tabs: [
+    { id: 1, url: 'https://a.example/', title: 'A', workspace: 111.0, group: 'g1', groupTitle: 'Stack A' },
+    { id: 2, url: 'https://b.example/', title: 'Bé', workspace: 222, customName: 'My B' },
+    { id: 3, url: 'https://panel.example/', title: 'Panel', panel: 'WebPanel_1' },
+    { id: 4, url: PLACEHOLDER, title: 'Placeholder' },
+  ] }]);
+  const { windows } = parseVivaldiSession(new Uint8Array(bytes));
+  assert.deepEqual(windows, [{ tabs: [
+    { url: 'https://a.example/', title: 'A', workspace: '111', group: 'g1', groupTitle: 'Stack A', customName: null },
+    { url: 'https://b.example/', title: 'Bé', workspace: '222', group: null, groupTitle: null, customName: 'My B' },
+    { url: 'https://parked.example/', title: 'Parked', workspace: null, group: null, groupTitle: null, customName: null },
+  ] }]);
+  assert.throws(() => parseVivaldiSession(new Uint8Array(Buffer.from('not a session'))), /not a session file/);
+  // A damaged tail is skipped, like Vivaldi does.
+  assert.equal(parseVivaldiSession(new Uint8Array(Buffer.concat([bytes, Buffer.from([200, 0, 6, 1])]))).windows[0].tabs.length, 3);
+
+  assert.deepEqual(savedSessions({ type: 0, children: [
+    { title: 'Saved', filename: '2026-12-24_10_00_00.bin', createtime: 1, workspaces: [{ id: 222.0, name: 'Beta' }, { id: 111, name: 'Alpha' }] },
+    { children: [{ title: 'Inner', filename: '../escape.bin' }, { title: 'Nested', filename: 'n.bin' }] },
+    { filename: 'backup.bin' },
+  ] }), [
+    { title: 'Saved', filename: '2026-12-24_10_00_00.bin', created: 1, workspaces: [{ key: '222', name: 'Beta' }, { key: '111', name: 'Alpha' }] },
+    { title: 'Nested', filename: 'n.bin', created: null, workspaces: [] },
+    { title: 'Vivaldi backup', filename: 'backup.bin', created: null, workspaces: [] },
+  ]);
+});
+
+// One window open: a1, a2 (stack in Workspace 111), b (Workspace 222, custom title), x (not in the session),
+// n (no Workspace). The user had a Tree with a folder.
+async function fixture() {
+  const [, { createFolder, createTab, createTree }] = await modules;
+  const tab = (name) => createTab({ url: `https://${name}.example/`, title: name.toUpperCase() });
+  const [a1, a2, b, x, n] = ['a1', 'a2', 'b', 'x', 'n'].map(tab);
+  const dynamic = { ...createTree('Dynamic'), isDefault: true, children: [a1, x] };
+  const folder = { ...createFolder('Old'), children: [b] };
+  const old = { ...createTree('Old Tree'), children: [folder, a2, n] };
+  const window = { id: 'w1', title: 'Window 1', trees: [dynamic, old],
+    entries: [a1, a2, b, x, n].map((node, index) => ({ nativeId: index + 1, nodeId: node.id, groupId: -1 })) };
+  const session = { title: 'Saved', workspaces: [{ key: '222', name: 'Beta' }, { key: '111', name: 'Alpha' }], tabs: [
+    { url: 'https://a1.example/#top', workspace: '111', group: 'g', groupTitle: 'Stack A' },
+    { url: 'https://a2.example/', workspace: '111', group: 'g', groupTitle: 'Stack A' },
+    { url: 'https://b.example/', workspace: '222', customName: 'My B' },
+    { url: 'https://n.example/', workspace: null },
+    { url: 'https://gone.example/', workspace: '333' },
+  ] };
+  return { window, session, nodes: { a1, a2, b, x, n } };
+}
+
+test('#75 plans one Tree per Workspace in Vivaldi\'s order, stacks as folders, the rest in Dynamic', async () => {
+  const [, , { planSessionImport, sessionFromMessage, applySessionImport, sessionPlanToken }] = await modules;
+  const { window, session, nodes } = await fixture();
+  const plan = planSessionImport([window], sessionFromMessage(session));
+  assert.equal(plan.blocked, null);
+  assert.deepEqual([plan.tabs, plan.matched, plan.sessionTabs, plan.trees, plan.stacks, plan.removedTrees], [5, 4, 5, 2, 1, 1]);
+  const [planned] = plan.windows;
+  assert.deepEqual(planned.trees.map(({ key, name, tabs, stacks }) => [key, name, tabs, stacks]), [
+    ['222', 'Beta', 1, []],
+    ['111', 'Alpha', 2, [{ key: '111|g', name: 'Stack A', named: true, count: 2 }]],
+  ]);
+  assert.deepEqual([planned.dynamic.tabs, planned.customNames], [2, [[nodes.b.id, 'My B']]]);
+
+  const draft = { windows: [structuredClone(window)] };
+  const treeIds = applySessionImport(draft, { ...plan, token: await sessionPlanToken(plan) }, { 111: '  Alpha renamed ' });
+  const [dynamic, beta, alpha] = draft.windows[0].trees;
+  assert.equal(treeIds.length, 2);
+  assert.deepEqual([dynamic.isDefault, dynamic.children.map((node) => node.title)], [true, ['X', 'N']]);
+  assert.deepEqual([beta.name, beta.children.map((node) => [node.title, node.customName])], ['Beta', [['B', 'My B']]]);
+  assert.equal(alpha.name, 'Alpha renamed');
+  assert.deepEqual(alpha.children.map((node) => [node.kind, node.name, node.children?.map((tab) => tab.title)]),
+    [['folder', 'Stack A', ['A1', 'A2']]]);
+  assert.ok(!draft.windows[0].trees.some((tree) => tree.name === 'Old Tree'));
+});
+
+test('#75 blocks until Arbora has caught up, and when nothing open is in the session; unnamed Workspaces are numbered', async () => {
+  const [, , { planSessionImport, sessionFromMessage }] = await modules;
+  const { window, session } = await fixture();
+  const behind = { ...window, entries: window.entries.slice(1) };
+  assert.match(planSessionImport([behind], sessionFromMessage(session)).blocked, /catching up/);
+  const elsewhere = sessionFromMessage({ title: 'Other', workspaces: [], tabs: [{ url: 'https://elsewhere.example/', workspace: '9' }] });
+  assert.match(planSessionImport([window], elsewhere).blocked, /None of the open tabs are in this session/);
+  const nameless = planSessionImport([window], sessionFromMessage({ ...session, workspaces: [] }));
+  assert.deepEqual(nameless.windows[0].trees.map((tree) => tree.name), ['Workspace 1', 'Workspace 2']);
+  // Badly formed input is dropped, not trusted.
+  const cleaned = sessionFromMessage({ title: 7, tabs: [{ url: 5 }, { url: 'https://ok.example/', workspace: '../x', group: {} }], workspaces: [{ key: 'x' }] });
+  assert.deepEqual(cleaned, { title: 'Vivaldi session', workspaces: [],
+    tabs: [{ url: 'https://ok.example/', workspace: null, group: null, groupTitle: null, customName: null }] });
+});

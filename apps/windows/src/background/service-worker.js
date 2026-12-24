@@ -14,6 +14,7 @@ import { openPrivateState } from './private-state.js';
 import { createPageZoom } from './page-zoom.js';
 import { startSync } from '../sync/sync-worker.js';
 import { timing } from './timing.js';
+import { sessionFromMessage } from './vivaldi-session-import.js';
 
 createPageZoom(chrome);
 
@@ -184,7 +185,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   }
 });
 
-const settingsRequests = new Set(['stack-import', 'settings-state', 'panel-state', 'set-tree-appearance', 'set-folder-icon', 'set-tree-name-default', 'clear-closed-history']);
+const settingsRequests = new Set(['stack-import', 'vivaldi-session-import', 'settings-state', 'panel-state', 'set-tree-appearance', 'set-folder-icon', 'set-tree-name-default', 'clear-closed-history']);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!settingsRequests.has(message?.type)) return;
   if (sender.tab?.incognito) {
@@ -213,11 +214,13 @@ async function handleRequest(message) {
         closedCount: countClosedTabs(closed.groups),
       };
     }
-    case 'stack-import': {
-      // #72: preview, or apply what was previewed. Applying saves what's open first; a failed save changes nothing.
+    case 'stack-import':
+    case 'vivaldi-session-import': {
+      // #72 / #75: preview, or apply what was previewed. Applying saves what's open first; a failed save changes nothing.
       const names = message.names && typeof message.names === 'object' ? Object.fromEntries(Object.entries(message.names)
         .filter(([key, value]) => /^\d+$/.test(key) && typeof value === 'string')) : {};
-      return reciprocity.stackImport({ apply: message.apply === true, token: message.token, names }, async (current) => {
+      const op = { apply: message.apply === true, token: message.token, names };
+      const saveFirst = async (current) => {
         const sessions = await openSessionStore();
         try {
           await sessions.saveReplacementCopy(current);
@@ -226,7 +229,9 @@ async function handleRequest(message) {
         } finally {
           sessions.close();
         }
-      });
+      };
+      return message.type === 'stack-import' ? reciprocity.stackImport(op, saveFirst)
+        : reciprocity.sessionImport(op, sessionFromMessage(message.session), saveFirst);
     }
     case 'panel-state':
       await reciprocity.snapshot();

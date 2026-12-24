@@ -38,13 +38,22 @@ export function cleanName(value, fallback) {
  * entries in Vivaldi's tab order. `groups`: Map of groupId to Vivaldi's title.
  * Returns the preview, `blocked` when the model and Vivaldi don't agree yet.
  */
+export const CATCHING_UP = 'Arbora is still catching up with the tabs open in Vivaldi. Try again in a moment.';
+
+// The window's tab nodes by ID, and whether Vivaldi's tabs and the model's tab nodes are the same set.
+export function windowTabs(window) {
+  const nodes = new Map([...tabsInOrder(window.trees)].map((node) => [node.id, node]));
+  const listed = window.entries.map((entry) => entry.nodeId);
+  const settled = !listed.some((id) => !id) && new Set(listed).size === listed.length && listed.length === nodes.size &&
+    listed.every((id) => nodes.has(id));
+  return { nodes, listed, settled };
+}
+
 export function planStackImport(windows, groups) {
   let blocked = null;
   const planned = windows.map((window) => {
-    const nodes = new Map([...tabsInOrder(window.trees)].map((node) => [node.id, node]));
-    const listed = window.entries.map((entry) => entry.nodeId);
-    if (listed.some((id) => !id) || new Set(listed).size !== listed.length || listed.length !== nodes.size ||
-      listed.some((id) => !nodes.has(id))) blocked ??= 'Arbora is still catching up with the tabs open in Vivaldi. Try again in a moment.';
+    const { nodes, listed, settled } = windowTabs(window);
+    if (!settled) blocked ??= CATCHING_UP;
     const order = [];
     const stacks = new Map();
     for (const entry of window.entries) {

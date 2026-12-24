@@ -1,4 +1,4 @@
-// Session test (link with native): the folder that holds Vivaldi's native sessions.
+// #75 Import Vivaldi session: the folder that holds Vivaldi's saved sessions (…\User Data\Default\Sessions).
 // Arbora only reads it (mode 'read'); nothing is written there. The folder handle is kept in
 // IndexedDB (a handle can't be stored in chrome.storage), in its own database so it doesn't touch
 // the session folder or sync storage.
@@ -24,7 +24,8 @@ export function readNativeSessionsFolder() {
 // Needs a user gesture (a click in an extension page).
 export async function chooseNativeSessionsFolder() {
   const directory = await showDirectoryPicker({ ...readOnly, id: 'arbora-native-sessions' });
-  await access('readwrite', (records) => records.put(directory, folderKey));
+  // If it can't be remembered, it still works until the page closes.
+  await access('readwrite', (records) => records.put(directory, folderKey)).catch(() => {});
   return directory;
 }
 

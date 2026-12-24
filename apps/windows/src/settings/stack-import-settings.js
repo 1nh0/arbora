@@ -1,7 +1,7 @@
 // #72 Settings → Sessions: Import native stacks, and its one-time offer after a new installation.
 const OFFER = 'stackImportOffer';
 const TREE = 'Imported from Vivaldi';
-const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+export const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 async function request(message) {
   const reply = await chrome.runtime.sendMessage({ type: 'stack-import', ...message });
@@ -9,7 +9,7 @@ async function request(message) {
   return reply.value;
 }
 
-function element(tag, text, className) {
+export function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text != null) node.textContent = text;
   if (className) node.className = className;
@@ -86,7 +86,7 @@ export function mountStackImport(container, showError, { retryMs = 3000, attempt
   const section = element('section', null, 'setting');
   section.innerHTML = `<h2>Import native stacks</h2>
     <button type="button" class="action destructive" data-stack-import>Import native stacks</button>
-    <p>Replaces your Trees with the tabs open in Vivaldi: one Tree per window, its stacks as folders. Workspaces aren't available to extensions, so they aren't imported.</p>
+    <p>Replaces your Trees with the tabs open in Vivaldi: one Tree per window, its stacks as folders. Vivaldi doesn't tell extensions about Workspaces: to get one Tree per Workspace, use Import Vivaldi session.</p>
     <p data-stack-import-status role="status" hidden></p>`;
   container.append(section);
   const button = section.querySelector('[data-stack-import]');

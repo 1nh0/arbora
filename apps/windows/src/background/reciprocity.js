@@ -4,6 +4,7 @@ import { measure } from './experiment-timing.js';
 import { placementInventory, checkRestartPlacement } from './restart-placement.js';
 import { activateTab, createFolder, createTab, createWindow, FOLDER_DEPTH_ERROR, MAX_FOLDER_DEPTH, seedLastActive, windowTitles } from '../shared/live-model.js';
 import { applyStackImport, planStackImport, planToken } from './stack-import.js';
+import { applySessionImport, planSessionImport, sessionPlanToken } from './vivaldi-session-import.js';
 import { closedGroupKeys, closedSources, countClosedItems, countTabs } from '../shared/closed-history.js';
 import { needsConfirmation, normalizePreferences, normalizeViewVisibility } from '../shared/settings-preferences.js';
 import { duplicateKey } from '../shared/tab-views.js';
@@ -447,45 +448,69 @@ export function startReciprocity(browser, liveState, {
     // #72 Import native stacks: `op.apply` false previews; true applies the previewed `op.token`, after `beforeApply`
     // (the session save) succeeds. Vivaldi is only read: no tab is opened, closed, moved or regrouped.
     stackImport: (op, beforeApply) => enqueue(async () => {
-      if (incognito) throw new Error('This action is unavailable.');
       const read = async () => {
-        if (paused || startupRestoring || experimentReplacing) return { blocked: 'Arbora is still restoring tabs. Try again when it has finished.' };
         if (!browser.tabGroups?.query) return { blocked: 'Vivaldi did not report its stacks.' };
-        // Vivaldi leaves groupId out of windows.getAll({populate}) tabs; tabs.query reports it.
-        const [native, groups, listed] = await Promise.all([getNativeWindows(), browser.tabGroups.query({}), browser.tabs.query({})]);
-        const groupOf = new Map(listed.map((tab) => [tab.id, tab.groupId]));
-        const current = state.snapshot();
-        const titles = windowTitles(current.windows.filter(({ id }) => [...windows.values()].includes(id)));
-        const bound = new Map(native.filter(tracksWindow).map((window) => [windows.get(window.id), window]));
-        if (native.filter(tracksWindow).some((window) => !windows.has(window.id))) {
-          return { blocked: 'Arbora is still catching up with the windows open in Vivaldi. Try again in a moment.' };
-        }
-        const planned = current.windows.filter(({ id }) => bound.has(id)).map((model) => ({
-          id: model.id, title: titles.get(model.id), trees: model.trees,
-          entries: browserTabsInOrder(bound.get(model.id)).filter(tracksTab)
-            .map((tab) => ({ nativeId: tab.id, nodeId: tabs.get(tab.id)?.id, groupId: groupOf.get(tab.id) ?? tab.groupId })),
-        }));
-        const plan = planStackImport(planned, new Map(groups.map((group) => [group.id, group.title ?? ''])));
+        const [open, groups] = await Promise.all([importWindows(), browser.tabGroups.query({})]);
+        if (open.blocked) return open;
+        const plan = planStackImport(open.planned, new Map(groups.map((group) => [group.id, group.title ?? ''])));
         return { ...plan, token: await planToken(plan) };
       };
       const plan = await read();
       const summary = ({ windows: list = [], ...rest }) => ({ ...rest,
         windows: list.map(({ id, title, tabs: count, stacks, loose, removedTrees }) => ({ id, title, tabs: count, stacks, loose, removedTrees })) });
       if (!op?.apply) return summary(plan);
-      if (plan.blocked) throw new Error(plan.blocked);
-      if (op.token !== plan.token) throw new Error('The tabs, stacks or Trees changed since the preview. Preview again.');
-      await beforeApply?.(snapshot());
-      let treeIds, saved;
-      await change((draft) => { treeIds = applyStackImport(draft, plan, op.names ?? {}); },
-        { saved: (promise) => { saved = promise; } });
-      await saved;
+      const treeIds = await applyImport(plan, op, beforeApply, (draft) => applyStackImport(draft, plan, op.names ?? {}));
       return { tabs: plan.tabs, stacks: plan.stacks, treeIds };
+    }, false),
+    // #75: the same, from a session that Vivaldi saved (parsed in Settings): one Tree per Workspace.
+    sessionImport: (op, session, beforeApply) => enqueue(async () => {
+      const open = await importWindows();
+      const plan = open.blocked ? open : planSessionImport(open.planned, session);
+      if (!plan.blocked) plan.token = await sessionPlanToken(plan);
+      const tree = ({ key, name, tabs: count, stacks }) => ({ key, name, tabs: count, stacks });
+      const summary = ({ windows: list = [], ...rest }) => ({ ...rest,
+        windows: list.map(({ id, title, tabs: count, matched, trees, dynamic, customNames, removedTrees }) => ({
+          id, title, tabs: count, matched, trees: trees.map(tree), dynamic: tree(dynamic), customNames: customNames.length, removedTrees })) });
+      if (!op?.apply) return summary(plan);
+      const treeIds = await applyImport(plan, op, beforeApply, (draft) => applySessionImport(draft, plan, op.names ?? {}));
+      return { tabs: plan.tabs, matched: plan.matched, trees: plan.trees, treeIds };
     }, false),
     // The model window shown for a native window, so a panel knows which window is "this window".
     modelTab: (nativeId) => tabs.get(nativeId)?.id,
     modelWindow: (nativeId) => (paused ? undefined : windows.get(nativeId)),
     pause() { paused = true; },
   };
+
+  // #72/#75: the open windows with their Vivaldi tabs in order, for an import to plan from; or why not now.
+  async function importWindows() {
+    if (incognito) throw new Error('This action is unavailable.');
+    if (paused || startupRestoring || experimentReplacing) return { blocked: 'Arbora is still restoring tabs. Try again when it has finished.' };
+    // Vivaldi leaves groupId out of windows.getAll({populate}) tabs; tabs.query reports it.
+    const [native, listed] = await Promise.all([getNativeWindows(), browser.tabs.query({})]);
+    const groupOf = new Map(listed.map((tab) => [tab.id, tab.groupId]));
+    const current = state.snapshot();
+    const titles = windowTitles(current.windows.filter(({ id }) => [...windows.values()].includes(id)));
+    const bound = new Map(native.filter(tracksWindow).map((window) => [windows.get(window.id), window]));
+    if (native.filter(tracksWindow).some((window) => !windows.has(window.id))) {
+      return { blocked: 'Arbora is still catching up with the windows open in Vivaldi. Try again in a moment.' };
+    }
+    return { planned: current.windows.filter(({ id }) => bound.has(id)).map((model) => ({
+      id: model.id, title: titles.get(model.id), trees: model.trees,
+      entries: browserTabsInOrder(bound.get(model.id)).filter(tracksTab)
+        .map((tab) => ({ nativeId: tab.id, nodeId: tabs.get(tab.id)?.id, groupId: groupOf.get(tab.id) ?? tab.groupId })),
+    })) };
+  }
+
+  // Applies what the preview showed: refuses when a second read differs, saves what's open first.
+  async function applyImport(plan, op, beforeApply, apply) {
+    if (plan.blocked) throw new Error(plan.blocked);
+    if (op.token !== plan.token) throw new Error('The tabs, stacks or Trees changed since the preview. Preview again.');
+    await beforeApply?.(snapshot());
+    let treeIds, saved;
+    await change((draft) => { treeIds = apply(draft); }, { saved: (promise) => { saved = promise; } });
+    await saved;
+    return treeIds;
+  }
 
   function getNativeWindows() {
     return browser.windows.getAll({ ...NORMAL_WINDOWS, populate: true });
