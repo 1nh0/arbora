@@ -7,9 +7,9 @@ import { createFolder, createTree } from '../shared/live-model.js';
 import { findNode, tabsInOrder } from './tree-operations.js';
 import { isStandardEmoji, maxIconSize, readTreeIcons, saveTreeIcon } from '../shared/tree-icons.js';
 
-export const NAME_LIMIT = 128;
+const NAME_LIMIT = 128;
 
-export function hostOf(url) {
+function hostOf(url) {
   try {
     const { protocol, hostname } = new URL(url);
     return /^(https?|ftp):$/.test(protocol) ? hostname.replace(/^www\./, '') : '';
@@ -20,7 +20,7 @@ export function hostOf(url) {
 
 // A renamed stack keeps its name. The session file doesn't hold the name Vivaldi shows for the others, so they
 // take the website all their tabs share, else the first tab's website, else the first tab's title.
-export function stackName(title, nodes) {
+function stackName(title, nodes) {
   const named = typeof title === 'string' ? title.trim() : '';
   if (named) return { name: named.slice(0, NAME_LIMIT), named: true };
   const hosts = nodes.map((node) => hostOf(node.url));
@@ -29,12 +29,12 @@ export function stackName(title, nodes) {
   return { name, named: false };
 }
 
-export function cleanName(value, fallback) {
+function cleanName(value, fallback) {
   const name = typeof value === 'string' ? value.trim() : '';
   return name ? name.slice(0, NAME_LIMIT) : fallback;
 }
 
-export const CATCHING_UP = 'Arbora is still catching up with the tabs open in Vivaldi. Try again in a moment.';
+const CATCHING_UP = 'Arbora is still catching up with the tabs open in Vivaldi. Try again in a moment.';
 
 // The window's tab nodes by ID, and whether Vivaldi's tabs and the model's tab nodes are the same set.
 export function windowTabs(window) {

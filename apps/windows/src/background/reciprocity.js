@@ -444,9 +444,9 @@ export function startReciprocity(browser, liveState, {
         await saved;
       }, false);
     },
-    // #72 Import native stacks: `op.apply` false previews; true applies the previewed `op.token`, after `beforeApply`
-    // (the session save) succeeds. Vivaldi is only read: no tab is opened, closed, moved or regrouped.
-    // #75: Import Vivaldi session (parsed in Settings): one Tree per Workspace, stacks as folders.
+    // #75 Import Vivaldi session (parsed in Settings): one Tree per Workspace, stacks as folders. `op.apply` false
+    // previews; true applies the previewed `op.token`, after `beforeApply` (the session save) succeeds.
+    // Vivaldi is only read: no tab is opened, closed, moved or regrouped.
     sessionImport: (op, session, beforeApply) => enqueue(async () => {
       const open = await importWindows();
       const plan = open.blocked ? open : planSessionImport(open.planned, session);

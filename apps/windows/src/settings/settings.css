@@ -126,7 +126,7 @@ button.sync-remove { color: #c62828; margin-inline-start: auto; }
 #debug .setting label { font-weight: normal; }
 #debug .hint { margin: 0; color: var(--muted); }
 
-/* #72 Import native stacks preview */
+/* #75 Import Vivaldi session preview */
 .vivaldi-session-import { max-width: 560px; max-height: 85vh; overflow: auto; }
 .vivaldi-session-import h3 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
 .vivaldi-session-import ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
