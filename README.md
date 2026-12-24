@@ -125,7 +125,7 @@ More on installing extensions in Vivaldi for Android: [Extensions on Android](ht
 
 The [how-to guide](HOWTO.md) walks through first use on each platform.
 
-You don't have to organise everything again. On Windows, **Settings › Sessions › Import Vivaldi session** turns your Vivaldi Workspaces and tab stacks into Trees and folders; the [how-to guide](HOWTO.md#3-make-your-first-tree) shows the steps. To convert a saved session into a file instead, see the [Vivaldi converter guide](Arbora_Vivaldi_Converter_Guide.md).
+You don't have to organise everything again. On Windows, **Settings › Sessions › Import Vivaldi session** turns your Vivaldi Workspaces and tab stacks into Trees and folders; the [how-to guide](HOWTO.md#3-make-your-first-tree) shows the steps.
 
 ## Updates
 

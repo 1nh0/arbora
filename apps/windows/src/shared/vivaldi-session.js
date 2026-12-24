@@ -1,7 +1,6 @@
 // #75: reads a session that Vivaldi saved (a .bin file in its Sessions folder) and the list of saved sessions
-// (sessions.json next to them). Same reading as tools/vivaldi-to-arbora.mjs, without Node: the file is
-// Chromium's session log (SNSS), where later commands win, and Vivaldi's command 21 carries each tab's
-// Workspace, stack and custom title. Only reads; nothing is written back.
+// (sessions.json next to them). The file is Chromium's session log (SNSS), where later commands win, and
+// Vivaldi's command 21 carries each tab's Workspace, stack and custom title. Only reads; nothing is written back.
 
 const utf8 = new TextDecoder('utf-8');
 const utf16 = new TextDecoder('utf-16le');
