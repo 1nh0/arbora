@@ -3,7 +3,7 @@ import { isPanelTab } from './native-tab-filter.js';
 import { measure } from './experiment-timing.js';
 import { placementInventory, checkRestartPlacement } from './restart-placement.js';
 import { activateTab, createFolder, createTab, createWindow, FOLDER_DEPTH_ERROR, MAX_FOLDER_DEPTH, seedLastActive, windowTitles } from '../shared/live-model.js';
-import { applySessionImport, planSessionImport, sessionPlanToken } from './vivaldi-session-import.js';
+import { applySessionImport, planSessionImport, sessionPlanToken, workspaceIconIds } from './vivaldi-session-import.js';
 import { closedGroupKeys, closedSources, countClosedItems, countTabs } from '../shared/closed-history.js';
 import { needsConfirmation, normalizePreferences, normalizeViewVisibility } from '../shared/settings-preferences.js';
 import { duplicateKey } from '../shared/tab-views.js';
@@ -451,12 +451,15 @@ export function startReciprocity(browser, liveState, {
       const open = await importWindows();
       const plan = open.blocked ? open : planSessionImport(open.planned, session);
       if (!plan.blocked) plan.token = await sessionPlanToken(plan);
-      const tree = ({ key, name, tabs: count, stacks }) => ({ key, name, tabs: count, stacks });
+      const tree = ({ key, name, icon, tabs: count, stacks }) => ({ key, name, icon, tabs: count, stacks });
       const summary = ({ windows: list = [], ...rest }) => ({ ...rest,
         windows: list.map(({ id, title, tabs: count, matched, trees, dynamic, customNames, removedTrees }) => ({
           id, title, tabs: count, matched, trees: trees.map(tree), dynamic: tree(dynamic), customNames: customNames.length, removedTrees })) });
       if (!op?.apply) return summary(plan);
-      const treeIds = await applyImport(plan, op, beforeApply, (draft) => applySessionImport(draft, plan, op.names ?? {}));
+      // Icons are stored after the token check and the save, just before the Trees change.
+      let iconIds = {};
+      const prepare = async (current) => { await beforeApply?.(current); iconIds = await workspaceIconIds(plan); };
+      const treeIds = await applyImport(plan, op, prepare, (draft) => applySessionImport(draft, plan, op.names ?? {}, iconIds));
       return { tabs: plan.tabs, matched: plan.matched, trees: plan.trees, treeIds };
     }, false),
     // The model window shown for a native window, so a panel knows which window is "this window".

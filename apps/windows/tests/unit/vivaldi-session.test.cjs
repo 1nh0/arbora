@@ -31,11 +31,12 @@ test('#75 reads Vivaldi session files: Workspaces, stacks, custom titles, placeh
   assert.equal(parseVivaldiSession(new Uint8Array(Buffer.concat([bytes, Buffer.from([200, 0, 6, 1])]))).windows[0].tabs.length, 3);
 
   assert.deepEqual(savedSessions({ type: 0, children: [
-    { title: 'Saved', filename: '2026-12-24_10_00_00.bin', createtime: 1, workspaces: [{ id: 222.0, name: 'Beta' }, { id: 111, name: 'Alpha' }] },
+    { title: 'Saved', filename: '2026-12-24_10_00_00.bin', createtime: 1, workspaces: [{ id: 222.0, name: 'Beta', emoji: '⭐', icon: '' }, { id: 111, name: 'Alpha', emoji: '', icon: '<svg/>' }] },
     { children: [{ title: 'Inner', filename: '../escape.bin' }, { title: 'Nested', filename: 'n.bin' }] },
     { filename: 'backup.bin' },
   ] }), [
-    { title: 'Saved', filename: '2026-12-24_10_00_00.bin', created: 1, workspaces: [{ key: '222', name: 'Beta' }, { key: '111', name: 'Alpha' }] },
+    { title: 'Saved', filename: '2026-12-24_10_00_00.bin', created: 1, workspaces: [
+      { key: '222', name: 'Beta', emoji: '⭐', icon: null }, { key: '111', name: 'Alpha', emoji: null, icon: '<svg/>' }] },
     { title: 'Nested', filename: 'n.bin', created: null, workspaces: [] },
     { title: 'Vivaldi backup', filename: 'backup.bin', created: null, workspaces: [] },
   ]);
@@ -112,4 +113,34 @@ test('#75 a stack not renamed in Vivaldi takes the website its tabs share, else 
   const [tree] = planSessionImport([window], session).windows[0].trees;
   assert.deepEqual(tree.stacks.map(({ name, named, count }) => [name, named, count]),
     [['a1.example', false, 2], ['b.example', false, 1]]);
+});
+
+test('#75 Workspace icons: a standard emoji, else the SVG (grey, with xmlns), stored once when importing', async () => {
+  const [, , { planSessionImport, sessionFromMessage, workspaceIconIds, applySessionImport }] = await modules;
+  const { window } = await fixture();
+  const svg = '<svg viewBox="0 0 16 16" stroke="currentColor"><path d="M0 0"/></svg>';
+  const session = sessionFromMessage({ title: 'Saved', tabs: [
+    { url: 'https://a1.example/', workspace: '1' }, { url: 'https://a2.example/', workspace: '2' },
+    { url: 'https://b.example/', workspace: '3' }, { url: 'https://x.example/', workspace: '4' },
+  ], workspaces: [
+    { key: '1', name: 'Emoji', emoji: '✈️', icon: '' },
+    { key: '2', name: 'Svg', emoji: '', icon: svg },
+    { key: '3', name: 'Same svg', emoji: 'not an emoji', icon: svg },
+    { key: '4', name: 'None', emoji: '', icon: '<script>alert(1)</script>' },
+  ] });
+  const plan = planSessionImport([window], session);
+  const grey = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke="#5A5A5A"><path d="M0 0"/></svg>';
+  assert.deepEqual(plan.windows[0].trees.map((tree) => [tree.name, tree.icon]),
+    [['Emoji', { emoji: '✈️' }], ['Svg', { svg: grey }], ['Same svg', { svg: grey }], ['None', null]]);
+  const saved = [];
+  const store = {
+    readTreeIcons: async () => new Map([['tree-icon:old', { id: 'tree-icon:old', type: 'image', mime: 'image/png', data: 'AA==' }]]),
+    saveTreeIcon: async (label, mime, data) => { saved.push([label, mime, Buffer.from(data, 'base64').toString()]); return 'tree-icon:new'; },
+  };
+  const ids = await workspaceIconIds(plan, store);
+  assert.deepEqual(ids, { 1: 'emoji-✈️', 2: 'tree-icon:new', 3: 'tree-icon:new' });
+  assert.deepEqual(saved, [['Svg (Vivaldi)', 'image/svg+xml', grey]], 'the same image is stored once');
+  const draft = { windows: [structuredClone(window)] };
+  applySessionImport(draft, plan, {}, ids);
+  assert.deepEqual(draft.windows[0].trees.slice(1).map((tree) => tree.iconId), ['emoji-✈️', 'tree-icon:new', 'tree-icon:new', null]);
 });

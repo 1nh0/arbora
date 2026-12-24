@@ -109,7 +109,7 @@ export function parseVivaldiSession(bytes) {
 
 /**
  * `json`: Vivaldi's sessions.json. Returns its saved sessions: [{ title, filename, created (ms or null),
- * workspaces: [{ key, name }] }], folders flattened, in the file's order.
+ * workspaces: [{ key, name, emoji, icon (SVG text) }] }], folders flattened, in the file's order.
  */
 export function savedSessions(json) {
   const found = [];
@@ -122,7 +122,11 @@ export function savedSessions(json) {
           filename: item.filename,
           created: Number.isFinite(item.createtime) ? item.createtime : null,
           workspaces: (Array.isArray(item.workspaces) ? item.workspaces : [])
-            .map((workspace) => ({ key: workspaceKey(workspace?.id), name: text(workspace?.name).trim() }))
+            .map((workspace) => ({
+              key: workspaceKey(workspace?.id), name: text(workspace?.name).trim(),
+              emoji: text(workspace?.emoji).trim() || null,
+              icon: text(workspace?.icon).trim().startsWith('<svg') ? text(workspace.icon).trim() : null,
+            }))
             .filter(({ key }) => key),
         });
       }

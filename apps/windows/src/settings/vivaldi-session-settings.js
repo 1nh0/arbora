@@ -55,6 +55,19 @@ function show(dialog, form, cancel, onSubmit) {
   });
 }
 
+// The Workspace's icon as the Tree will show it; an empty box keeps the names in line.
+function treeIcon(icon) {
+  if (icon?.svg) {
+    const image = element('img', null, 'tree-icon');
+    image.alt = '';
+    image.src = 'data:image/svg+xml,' + encodeURIComponent(icon.svg);
+    return image;
+  }
+  const box = element('span', icon?.emoji ?? '', 'tree-icon');
+  box.setAttribute('aria-hidden', 'true');
+  return box;
+}
+
 const stacksText = (stacks) => stacks.map((stack) => `${stack.name} (${stack.count})`).join(', ');
 
 // The preview: each window, its Trees with a name field each and their stacks. Resolves with the names, or null.
@@ -79,7 +92,7 @@ function previewDialog(plan) {
       input.dataset.tree = tree.key;
       input.setAttribute('aria-label', `Tree name for the Workspace with ${count(tree.tabs, 'tab')}`);
       fields.push([tree, input]);
-      label.append(input, element('span', ` ${count(tree.tabs, 'tab')}`));
+      label.append(treeIcon(tree.icon), input, element('span', ` ${count(tree.tabs, 'tab')}`));
       item.append(label);
       if (tree.stacks.length) item.append(element('p', `Folders: ${stacksText(tree.stacks)}`, 'muted'));
       list.append(item);

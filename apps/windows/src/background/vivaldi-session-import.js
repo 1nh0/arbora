@@ -5,6 +5,7 @@
 // recreated, so every native binding stays valid, and nothing is opened, closed or moved in Vivaldi.
 import { createFolder, createTree } from '../shared/live-model.js';
 import { findNode, tabsInOrder } from './tree-operations.js';
+import { isStandardEmoji, maxIconSize, readTreeIcons, saveTreeIcon } from '../shared/tree-icons.js';
 
 export const NAME_LIMIT = 128;
 
@@ -49,6 +50,18 @@ const DYNAMIC = '';
 
 const bounded = (value, limit) => (typeof value === 'string' && value.length <= limit ? value : null);
 
+// A Workspace's icon as a Tree can show it: one of Arbora's standard emoji, else Vivaldi's SVG icon.
+// The SVG is shown as an image, which never runs scripts; currentColor has no color there, so it takes grey.
+function workspaceIcon(emoji, icon) {
+  const text = bounded(emoji, 32)?.trim();
+  if (text && isStandardEmoji(text)) return { emoji: text };
+  let svg = bounded(icon, maxIconSize)?.trim();
+  if (!svg?.startsWith('<svg')) return null;
+  svg = svg.replaceAll('currentColor', '#5A5A5A');
+  if (!svg.includes('xmlns=')) svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+  return { svg };
+}
+
 // What Settings sent: the parsed session, kept only as far as it is well formed.
 export function sessionFromMessage(value) {
   const session = value && typeof value === 'object' ? value : {};
@@ -65,7 +78,7 @@ export function sessionFromMessage(value) {
   });
   const workspaces = (Array.isArray(session.workspaces) ? session.workspaces : []).slice(0, LIMITS.workspaces)
     .filter((workspace) => typeof workspace?.key === 'string' && /^\d{1,20}$/.test(workspace.key))
-    .map(({ key, name }) => ({ key, name: bounded(name, LIMITS.text)?.trim().slice(0, NAME_LIMIT) ?? '' }));
+    .map(({ key, name, emoji, icon }) => ({ key, name: bounded(name, LIMITS.text)?.trim().slice(0, NAME_LIMIT) ?? '', icon: workspaceIcon(emoji, icon) }));
   return { title: bounded(session.title, LIMITS.text)?.trim() || 'Vivaldi session', tabs, workspaces };
 }
 
@@ -85,7 +98,7 @@ export function planSessionImport(windows, session) {
     const key = pageKey(tab.url);
     (queues.get(key) ?? queues.set(key, []).get(key)).push(tab);
   }
-  const named = new Map(session.workspaces.map(({ key, name }, index) => [key, { name, index }]));
+  const named = new Map(session.workspaces.map(({ key, name, icon }, index) => [key, { name, icon, index }]));
   const unnamed = [];
   const workspaceName = (key) => {
     const name = named.get(key)?.name;
@@ -130,7 +143,7 @@ export function planSessionImport(windows, session) {
       .sort((a, b) => (named.get(a)?.index ?? Infinity) - (named.get(b)?.index ?? Infinity));
     return {
       id: window.id, title: window.title, tabs: listed.length, matched, customNames,
-      trees: keys.map((key) => ({ ...describe(key, places.get(key)), name: workspaceName(key) })),
+      trees: keys.map((key) => ({ ...describe(key, places.get(key)), name: workspaceName(key), icon: named.get(key)?.icon ?? null })),
       dynamic: describe(DYNAMIC, places.get(DYNAMIC) ?? { order: [], stacks: new Map() }),
       removedTrees: Math.max(0, window.trees.length - 1),
     };
@@ -154,8 +167,32 @@ export async function sessionPlanToken(plan) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Rebuilds each planned window of `draft`. `names`: optional Tree names by Workspace key. Returns the new Tree IDs.
-export function applySessionImport(draft, plan, names = {}) {
+// The Tree icon ID for each planned Workspace icon, by Workspace key. An SVG is stored as an uploaded Tree icon,
+// reusing a stored copy that is the same image. Runs only when importing, so a cancelled preview stores nothing.
+export async function workspaceIconIds(plan, store = { readTreeIcons, saveTreeIcon }) {
+  const ids = {};
+  const toBase64 = (text) => {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    return btoa(binary);
+  };
+  let stored;
+  for (const tree of plan.windows.flatMap((window) => window.trees)) {
+    if (!tree.icon || Object.hasOwn(ids, tree.key)) continue;
+    if (tree.icon.emoji) { ids[tree.key] = 'emoji-' + tree.icon.emoji; continue; }
+    const data = toBase64(tree.icon.svg);
+    stored ??= [...(await store.readTreeIcons()).values()];
+    const same = stored.find((icon) => icon.type === 'image' && icon.mime === 'image/svg+xml' && icon.data === data);
+    ids[tree.key] = same?.id ?? await store.saveTreeIcon(`${tree.name} (Vivaldi)`, 'image/svg+xml', data);
+    if (!same) stored.push({ id: ids[tree.key], type: 'image', mime: 'image/svg+xml', data });
+  }
+  return ids;
+}
+
+// Rebuilds each planned window of `draft`. `names`: optional Tree names, `iconIds`: Tree icons, by Workspace key.
+// Returns the new Tree IDs.
+export function applySessionImport(draft, plan, names = {}, iconIds = {}) {
   const treeIds = [];
   for (const planned of plan.windows) {
     const window = draft.windows.find(({ id }) => id === planned.id);
@@ -175,6 +212,7 @@ export function applySessionImport(draft, plan, names = {}) {
     const dynamicChildren = build(planned.dynamic.order);
     const trees = planned.trees.map((plannedTree) => {
       const tree = createTree(cleanName(names[plannedTree.key], plannedTree.name));
+      tree.iconId = iconIds[plannedTree.key] ?? null;
       tree.children = build(plannedTree.order);
       return tree;
     });

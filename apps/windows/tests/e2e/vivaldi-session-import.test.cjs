@@ -23,7 +23,10 @@ browserTest('#75 Import Vivaldi session: pick the session and sessions.json, pre
     ] }]);
     const sessionsJson = { type: 0, children: [
       { title: 'Synthetic older', filename: '2026-12-01_10_00_00.bin', createtime: 1, workspaces: [{ id: 111, name: 'Old' }] },
-      { title: 'Synthetic saved', filename: '2026-12-24_12_00_00.bin', createtime: 2, workspaces: [{ id: 222.0, name: 'Beta' }, { id: 111.0, name: 'Alpha' }] },
+      { title: 'Synthetic saved', filename: '2026-12-24_12_00_00.bin', createtime: 2, workspaces: [
+        { id: 222.0, name: 'Beta', emoji: '⭐', icon: '' },
+        { id: 111.0, name: 'Alpha', emoji: '', icon: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6"/></svg>' },
+      ] },
     ] };
     const sessionFile = { name: '2026-12-24_12_00_00.bin', mimeType: 'application/octet-stream', buffer: saved };
     const listFile = { name: 'sessions.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(sessionsJson)) };
@@ -50,7 +53,8 @@ browserTest('#75 Import Vivaldi session: pick the session and sessions.json, pre
     assert.match(text, /Folders: Synthetic Alpha stack \(2\)/);
     assert.match(text, /Dynamic: \d+ tabs in no Workspace or not in this session\./);
     assert.match(text, /1 tab gets its custom name from Vivaldi\./);
-    assert.deepEqual(await preview.getByRole('textbox').evaluateAll((inputs) => inputs.map((input) => input.value)), ['Beta', 'Alpha']);
+    assert.deepEqual(await preview.getByRole('textbox').evaluateAll((inputs) => inputs.map((input) => [input.previousElementSibling.textContent, input.previousElementSibling.tagName, input.value])),
+      [['⭐', 'SPAN', 'Beta'], ['', 'IMG', 'Alpha']], 'each Tree shows its Workspace icon');
     if (process.env.ARBORA_SHOTS) await settings.screenshot({ path: require('node:path').join(process.env.ARBORA_SHOTS, 'windows-vivaldi-session-preview.png') });
     await preview.getByRole('textbox').nth(1).fill('Synthetic renamed Alpha');
     await preview.getByRole('button', { name: 'Import', exact: true }).click();
@@ -61,6 +65,11 @@ browserTest('#75 Import Vivaldi session: pick the session and sessions.json, pre
     const [dynamic, beta, alpha] = state.windows[0].trees;
     assert.equal(state.windows[0].trees.length, 3);
     assert.ok(dynamic.isDefault && dynamic.children.some((node) => node.title === 'Synthetic Not Saved'));
+    assert.equal(beta.iconId, 'emoji-⭐');
+    assert.match(alpha.iconId, /^tree-icon:/);
+    const stored = await settings.evaluate(async (id) => (await chrome.storage.local.get(id))[id], alpha.iconId);
+    assert.deepEqual([stored.type, stored.mime, stored.label], ['image', 'image/svg+xml', 'Alpha (Vivaldi)']);
+    assert.match(Buffer.from(stored.data, 'base64').toString(), /stroke="#5A5A5A"/);
     assert.deepEqual([beta.name, beta.children.map((node) => [node.title, node.customName])],
       ['Beta', [['Synthetic WS Beta', 'Synthetic custom Beta']]]);
     assert.deepEqual([alpha.name, alpha.children.map((node) => [node.kind, node.name, node.children?.map((child) => child.title)])],
