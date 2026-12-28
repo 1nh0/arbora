@@ -6,6 +6,8 @@
   "description": "Organise Vivaldi Android tabs into Trees and folders, with portable session files and sync through a folder you choose. No network.",
   "minimum_chrome_version": "114",
   "permissions": [
+    "system.memory",
+    "system.cpu",
     "tabs",
     "tabGroups",
     "storage",

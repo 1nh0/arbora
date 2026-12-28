@@ -640,10 +640,17 @@
       const targets = session.activeTabs.filter(t => Runtime.nativeFor(runtime, t.id) === null &&
         Runtime.nativeOpenGate(core, t, {linked: false}).allowed).slice(0, MAX_OPEN_ALL);
       let opened = 0;
-      for (const tab of targets) {
-        if (Runtime.nativeFor(store.snapshot().runtime, tab.id) !== null) continue; // linked meanwhile
-        await openInBrowser({tabId: tab.id, confirmed: true});
-        opened++;
+      const pace = targets.length > 1 && await globalThis.ArboraResources?.create('Opening tabs', targets.length, true);
+      try {
+        for (const tab of targets) {
+          if (Runtime.nativeFor(store.snapshot().runtime, tab.id) !== null) continue;
+          if (pace && !await pace.before()) break;
+          const outcome = await openInBrowser({tabId: tab.id, confirmed: true});
+          if (pace) pace.advance(outcome?.result?.nativeId);
+          opened++;
+        }
+      } finally {
+        if (pace) await pace.finish();
       }
       return {result: {opened, remaining: Math.max(0, targets.length - opened)}};
     }
