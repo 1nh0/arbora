@@ -320,7 +320,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
   }
 
   // Rev.10 Restore…: the same three choices as Android's Restore dialog, plus New window (Windows only).
-  // Add = today's Open; Replace = the I4 replacement used for saved sessions; New window = Open in a new window.
+  // Add merges into this window. New window explicitly opens independent copies.
   async function restoreSynced(scope, { item, windows, device, icons, label }) {
     const deviceName = device.name ?? device.filename.slice(0, -7);
     try {
@@ -331,7 +331,12 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
       if (!mode) return;
       if (mode === 'replace') {
         await ask({ type: 'replace-synced', scope, item, windows, deviceName, icons, autoSave, treeNameBoldDefault: device.document?.treeNameBoldDefault, treeNameItalicDefault: device.document?.treeNameItalicDefault });
-      } else if (mode === 'window' || scope === 'device' || scope === 'window') {
+      } else if (mode === 'add' && (scope === 'device' || scope === 'window')) {
+        // One operation across the whole selection. A tab can be claimed only once.
+        const trees = windows.flatMap(source => source.trees.map(tree =>
+          tree.isDefault ? { ...tree, name: deviceName, isDefault: false } : tree));
+        if (trees.length) await ask({type:'open-synced-part', trees, icons, merge:true});
+      } else if (mode === 'window') {
         const sources = scope === 'device' || scope === 'window' ? windows : [null];
         for (const source of sources) {
           const trees = source
@@ -364,7 +369,7 @@ export function connectTrees(target, newTree, showMessage, search, jumpActive, r
       if (confirmed || await confirmTabAction('Open', countTabs([copied]))) {
         const placeId = copied.kind === 'folder' ? await choosePlace(`Add "${copied.name}" to…`) : undefined;
         if (copied.kind === 'folder' && !placeId) return;
-        await ask({ type: 'open-synced-part', item: copied, icons: document.icons ?? {}, ...(placeId && { placeId }) });
+        await ask({ type: 'open-synced-part', item: copied, icons: document.icons ?? {}, merge: confirmed, ...(placeId && { placeId }) });
       }
     } catch {
       showMessage("Arbora couldn't open the synced item.");
