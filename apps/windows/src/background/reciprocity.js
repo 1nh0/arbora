@@ -2694,8 +2694,122 @@ export function startReciprocity(browser, liveState, {
     return reuse;
   }
 
+  // Restore > Add owns a single pool for the entire device, including all
+  // source windows. Each real tab can satisfy just one occurrence of a URL.
+  async function mergeSynced(items, sourceTabs, nativeWindowId, modelWindowId, targetId) {
+    if (incognito) throw new Error('Private windows cannot restore synced tabs.');
+    const current = snapshot();
+    const destination = current.windows.find(w => w.id === modelWindowId);
+    const parent = targetId && findNode(destination.trees, targetId);
+    const depth = parent ? parent.parents.length + 1 : items[0].kind === 'folder' ? 1 : 0;
+    function validate(nodes, level) {
+      for (const node of nodes) {
+        if (node.kind === 'tab') continue;
+        if (level > MAX_FOLDER_DEPTH) throw new Error(FOLDER_DEPTH_ERROR);
+        validate(node.children, level + 1);
+      }
+    }
+    validate(items, depth);
+
+    const byUrl = new Map();
+    const normalWindows = (await getNativeWindows()).filter(w =>
+      normal(w) && windows.has(w.id) && !closing.has(w.id));
+    if (!normalWindows.some(w => w.id === nativeWindowId)) throw new Error('This window is no longer open.');
+    normalWindows.sort((a,b) => Number(b.id === nativeWindowId) - Number(a.id === nativeWindowId));
+    const address = tab => browserTabUrl({url:tab.pendingUrl || tab.url});
+    for (const owner of normalWindows) {
+      for (const tab of browserTabsInOrder(owner)) {
+        const binding = tabs.get(tab.id);
+        if (!tracksTab(tab) || binding?.windowId !== owner.id || detached.has(tab.id)) continue;
+        const url = address(tab);
+        if (!url) continue;
+        if (!byUrl.has(url)) byUrl.set(url, []);
+        byUrl.get(url).push({id:binding.id, tab});
+      }
+    }
+    const chosen = new Map(), missing = [], opened = new Map();
+    const transfers = [];
+    let failures = 0;
+    restoring = true;
+    try {
+      for (const node of sourceTabs) {
+        const match = byUrl.get(node.url)?.shift();
+        if (!match) {
+          if (syncedTarget(node)) missing.push(node);
+          else failures++;
+          continue;
+        }
+        if (match.tab.windowId !== nativeWindowId) {
+          // Never open a second copy if a native move is refused.
+          try {
+            const live = await browser.tabs.get(match.tab.id);
+            if (!tracksTab(live) || live.windowId !== match.tab.windowId || address(live) !== node.url) {
+              failures++;
+              continue;
+            }
+            const moved = await browser.tabs.move(live.id, {windowId:nativeWindowId, index:-1});
+            if (moved?.id !== live.id || moved.windowId !== nativeWindowId) { failures++; continue; }
+            transfers.push(moved);
+          } catch { failures++; continue; }
+        }
+        chosen.set(node.id, match.id);
+      }
+      // Keep foreground and hibernation state intact. Only missing pages enter
+      // the existing placeholder and resource-aware registration pipeline.
+      if (missing.length) {
+        T.start('synced', {into:'current session', tabs:missing.length});
+        await openRecorded(missing, syncedTarget,
+          (_,url) => browser.tabs.create({windowId:nativeWindowId, url, active:false}), opened);
+      }
+      await change(draft => {
+        const win = draft.windows.find(w => w.id === modelWindowId);
+        const reused = new Map();
+        for (const [sourceId, localId] of chosen) {
+          const match = findInWindows(draft,localId);
+          if (!match) { failures++; continue; }
+          // A local reparent is not a close or deactivation.
+          if (match.window === win) match.siblings.splice(match.index,1);
+          else removeTab(match);
+          reused.set(sourceId,match.node);
+        }
+        function mergeInto(nodes, siblings) {
+          for (const node of nodes) {
+            if (node.kind === 'tab') {
+              const existing = reused.get(node.id);
+              if (existing) siblings.push(existing);
+              else if (opened.has(node.id)) {
+                const native = opened.get(node.id);
+                const copy = {...node, id:crypto.randomUUID(), unread:true};
+                siblings.push(copy);
+                tabs.set(native.id,tabBinding(copy.id,native));
+              }
+              continue;
+            }
+            let branch = siblings.find(child => child.kind === node.kind &&
+              !child.isDefault && child.name === node.name);
+            if (!branch) {
+              branch = {...node,id:crypto.randomUUID(),children:[]};
+              siblings.push(branch);
+            }
+            mergeInto(node.children,branch.children);
+          }
+        }
+        const place = targetId && findNode(win.trees,targetId);
+        mergeInto(items, place ? place.node.children : items[0].kind === 'tree' ? win.trees : win.trees[0].children);
+        for (const tab of transfers) recordTransfer(tab,win);
+      }, {bindings:true, waitForSave:true});
+      if (missing.length && T.active('synced')) {
+        T.mark('synced: Trees shown', { rows: opened.size, reused: chosen.size });
+        if (![...tabs.values()].some(({ pending, demand }) => pending && !demand) && !registration.running) T.end('nothing to load');
+      }
+      if (failures || opened.size < missing.length) throw new Error('Some synced tabs could not be moved or opened.');
+    } finally {
+      restoring = false;
+    }
+  }
+
   // `targetId`: the Tree or folder the user chose for a synced or saved folder (5: a folder asks where).
-  async function openSyncedItems(items, nativeWindowId, targetId) {
+  async function openSyncedItems(items, nativeWindowId, targetId, merge = false) {
     if (!Array.isArray(items) || !items.length || items.some((item) => !['tree', 'folder'].includes(item?.kind))) {
       throw new TypeError('Expected a synced Tree or folder.');
     }
@@ -2705,6 +2819,7 @@ export function startReciprocity(browser, liveState, {
       if (!place || place.node.kind === 'tab' || place.window.id !== modelWindowId) throw new Error('Choose a Tree or folder in this window.');
     }
     const sourceTabs = [...tabsInOrder(items)];
+    if (merge) return mergeSynced(items, sourceTabs, nativeWindowId, modelWindowId, targetId);
     const reuse = looseInDynamic(modelWindowId, sourceTabs);
     const opened = new Map();
     restoring = true;
@@ -2926,7 +3041,7 @@ export function startReciprocity(browser, liveState, {
 
   async function run({
     type, tabId, parentId, index, url, active, name, ids, confirmedCount, target: targetId, position, groupKey, key, value, trees, synced,
-    items, targetNativeWindowId, placeId, tabs: syncedTabs, receivedAt,probe,
+    items, targetNativeWindowId, placeId, merge, tabs: syncedTabs, receivedAt,probe,
   }) {
     if (incognito && ['set-view-visibility', 'restore-closed', 'delete-closed', 'open-trees-window', 'open-private-window'].includes(type)) {
       throw new Error('This action is unavailable.');
@@ -2945,7 +3060,7 @@ export function startReciprocity(browser, liveState, {
     if (type === 'move-items') return moveItems(current, ids, targetId, position);
     if (type === 'new-window') return browser.windows.create(incognito ? { incognito: true } : {}).then(() => undefined);
     if (type === 'open-trees-window') return openTreesWindow(trees, { synced });
-    if (type === 'open-synced-items') return openSyncedItems(items, targetNativeWindowId, placeId);
+    if (type === 'open-synced-items') return openSyncedItems(items, targetNativeWindowId, placeId, merge);
     if (type === 'open-synced-tabs') return openSyncedTabs(syncedTabs, targetNativeWindowId, active);
     if (type === 'close-folder') {
       const folder = findInWindows(current, ids[0])?.node;
