@@ -1527,3 +1527,71 @@ test('#74: worker wake forgets a previously bound unlisted panel without recordi
   assert.equal(snapshot.windows[0].trees[0].children.length, 1);
   assert.deepEqual(snapshot.closed.groups, []);
 });
+
+test('a tree click activates a tab before a paused bulk wake resumes, without a second reload', async (t) => {
+  const { engine, browser, add, nativeTabs } = await setup();
+  for (const id of [3, 2]) add({ id, windowId: 1, discarded: true });
+  const [, second, third] = (await engine.snapshot()).windows[0].trees[0].children;
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  const calls = [];
+  browser.runtime.id = 'test';
+  t.mock.method(globalThis.ArboraResources, 'create', async () => ({
+    before: async () => {
+      if (calls.length) { held.resolve(); await release.promise; }
+      return true;
+    },
+    advance() {}, finish() {},
+  }));
+  browser.tabs.reload = async id => { calls.push(['wake',id]); };
+  browser.tabs.update = async (id, args) => {
+    assert.equal(args.active, true);
+    calls.push(['activate',id]);
+    Object.assign(nativeTabs.get(id), {active:true, discarded:false});
+    browser.tabs.onActivated.emit({tabId:id, windowId:1});
+  };
+  browser.windows.update = async () => {};
+  const batch = engine.run({type:'wake-tabs', ids:[second.id,third.id], confirmedCount:2});
+  await Promise.race([held.promise, batch.then(()=>assert.fail('wake did not pause'))]);
+  const click = engine.run({type:'activate',tabId:third.id,confirmedCount:1});
+  try {
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(calls, [['wake',2],['activate',3]]);
+  } finally {
+    release.resolve();
+    await Promise.all([batch,click]);
+  }
+  assert.equal((await engine.snapshot()).windows[0].active, third.id);
+  assert.deepEqual(calls, [['wake',2],['activate',3]]);
+});
+
+test('activating a bound tab during a paused synced selection does not wait for cancellation', async t => {
+  const {engine, browser, add, nativeTabs} = await setup();
+  add({id:2,windowId:1});
+  const second = (await engine.snapshot()).windows[0].trees[0].children[1];
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  const activated = [];
+  browser.runtime.id = 'test';
+  t.mock.method(globalThis.ArboraResources, 'create', async () => ({
+    before: async () => { held.resolve(); await release.promise; return false; },
+    finish() {},
+  }));
+  browser.tabs.update = async id => {
+    activated.push(id);
+    nativeTabs.get(id).active = true;
+    browser.tabs.onActivated.emit({tabId:id,windowId:1});
+  };
+  browser.windows.update = async () => {};
+  const batch = engine.run({type:'open-synced-tabs', targetNativeWindowId:1,
+    tabs:[{url:'https://a.example/'},{url:'https://b.example/'}]});
+  await Promise.race([held.promise, batch.then(()=>assert.fail('selection did not pause'))]);
+  const click = engine.run({type:'activate',tabId:second.id,confirmedCount:1});
+  try {
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(activated,[2]);
+  } finally {
+    release.resolve();
+    await Promise.all([batch,click]);
+  }
+  assert.equal((await engine.snapshot()).windows[0].active,second.id);
+  assert.deepEqual(activated,[2]);
+});
