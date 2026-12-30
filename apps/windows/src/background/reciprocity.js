@@ -176,11 +176,11 @@ export function startReciprocity(browser, liveState, {
     }
   }
 
-  async function openSeries(label, items, open) {
+  async function openSeries(label, items, open, obsolete = () => false) {
     const pace = await pacing(label, items.length);
     try {
       for (const item of items) {
-        if (pace && !await pace.before()) return false;
+        if (obsolete() || (pace && !await pace.before(obsolete))) return false;
         const tab = await open(item);
         pace?.advance(tab?.id);
       }
@@ -191,6 +191,32 @@ export function startReciprocity(browser, liveState, {
   }
   // v0.2 timing: operations waiting in the queue below (sampled each second).
   let queueLength = 0;
+  let waking = false;
+  let opening = false;
+  let directActivation = Promise.resolve();
+
+  function dispatch(command) {
+    if (command.type === 'wake-tabs') return wakeTabs(command);
+    // Tree imports must bind a complete set of native IDs in one transaction.
+    // The activate command only calls browser APIs. The onActivated listener
+    // still serializes the model update and checks which tab remains active.
+    if (opening && command.type === 'activate' && !command.probe) {
+      const result = directActivation.then(() => run(command));
+      directActivation = result.catch(() => {});
+      return result;
+    }
+    return enqueue(async () => {
+      if (!['open-synced-tabs', 'open-synced-items', 'open-trees-window', 'restore-closed'].includes(command.type)) {
+        return run(command);
+      }
+      opening = true;
+      try { return await run(command); }
+      finally {
+        opening = false;
+        await directActivation;
+      }
+    }, false);
+  }
   let activationProbe, experimentReplacing=false, restoreGeneration=0;
   const observedDemand=new Map();
   const selectedDemand=new Set();
@@ -457,7 +483,7 @@ export function startReciprocity(browser, liveState, {
       T.mark('worker: panel Trees ready to send', { waitedInQueueMs: Math.round(performance.now() - asked) });
       return result;
     },
-    run: (command) => enqueue(() => run(command), false),
+    run: dispatch,
     // v0.2 timing: how many operations wait in the queue.
     queueLength: () => queueLength,
     replaceSession: (prepare, observeVerification) => enqueue(async () => {
@@ -2861,6 +2887,43 @@ export function startReciprocity(browser, liveState, {
     });
   }
 
+  // Keep resource waits off the live-state queue. Only validation and each
+  // individual browser command need serialization with panel and native events.
+  async function wakeTabs({ids, confirmedCount}) {
+    const plan = await enqueue(async () => {
+      if (waking) throw new Error('A wake operation is already in progress.');
+      const open = snapshot();
+      const discarded = ids.filter(id => (open.tabDisplay[id]?.pending || open.tabDisplay[id]?.discarded) && findInWindows(open, id));
+      const targets = openTabsOf(open, discarded, {onlyTabs:true});
+      if (await needsTabConfirmation('wake-tabs', targets.length, confirmedCount)) {
+        return {confirmTabs:{action:'Wake', count:targets.length}};
+      }
+      waking = true;
+      return {targets, generation:restoreGeneration};
+    }, false);
+    if (plan.confirmTabs) return plan;
+    try {
+      let failed = false;
+      await openSeries('Waking tabs', plan.targets, ({id, nativeId}) => enqueue(async () => {
+        if (plan.generation !== restoreGeneration || tabs.get(nativeId)?.id !== id) return;
+        try {
+          const tab = await browser.tabs.get(nativeId);
+          if (!tab || tab.active) return;
+          const page = readPendingUrl(tab.pendingUrl || tab.url);
+          if (page) await browser.tabs.update(nativeId, {url:page.address});
+          else if (tab.discarded) await browser.tabs.reload(nativeId);
+          else return; // Already woken manually while waiting.
+          return {id:nativeId};
+        } catch {
+          if (tabs.get(nativeId)?.id === id) failed = true;
+        }
+      }, false), () => plan.generation !== restoreGeneration);
+      if (failed) throw new Error("Arbora couldn't wake every requested tab.");
+    } finally {
+      waking = false;
+    }
+  }
+
   async function run({
     type, tabId, parentId, index, url, active, name, ids, confirmedCount, target: targetId, position, groupKey, key, value, trees, synced,
     items, targetNativeWindowId, placeId, tabs: syncedTabs, receivedAt,probe,
@@ -2911,28 +2974,6 @@ export function startReciprocity(browser, liveState, {
         return { confirmClose: { tabs: natives.length, total: natives.length, ...(keepTitle !== undefined && { keepTitle }) } };
       }
       return natives.length ? browser.tabs.remove(natives) : undefined;
-    }
-    if (type === 'wake-tabs') {
-      // HI3: reload discarded tabs in place. Selecting them would change the active tab and its time.
-      const open = snapshot();
-      const discarded = ids.filter((id) => (open.tabDisplay[id]?.pending || open.tabDisplay[id]?.discarded) && findInWindows(open, id));
-      const targets = openTabsOf(current, discarded, { onlyTabs: true });
-      if (await needsTabConfirmation(type, targets.length, confirmedCount)) {
-        return { confirmTabs: { action: 'Wake', count: targets.length } };
-      }
-      let failedWake = false;
-      await openSeries('Waking tabs', targets, async ({ nativeId }) => {
-        try {
-          // Session change 2: a pending tab wakes on its saved page, not on the placeholder page.
-          const tab = tabs.get(nativeId)?.pending && await browser.tabs.get(nativeId).catch(() => null);
-          const page = tab && readPendingUrl(tab.url || tab.pendingUrl);
-          if (page) await browser.tabs.update(nativeId, { url: page.address });
-          else await browser.tabs.reload(nativeId);
-          return {id:nativeId};
-        } catch { failedWake = true; }
-      });
-      if (failedWake) throw new Error("Arbora couldn't wake every requested tab.");
-      return;
     }
     if (type === 'show-in-tree') {
       if (!findInWindows(snapshot(), tabId)) return;
