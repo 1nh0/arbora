@@ -1595,3 +1595,84 @@ test('activating a bound tab during a paused synced selection does not wait for 
   assert.equal((await engine.snapshot()).windows[0].active,second.id);
   assert.deepEqual(activated,[2]);
 });
+
+test('Synced Add prefers local matches, moves hibernated tabs once and reuses existing paths on repeat', async () => {
+  const { add, engine, browser, model, nativeWindows, nativeTabs } = await setup();
+  const url = 'data:,same';
+  add({id: 2, windowId: 1, url});
+  nativeWindows.set(2, nativeWindow(2));
+  browser.windows.onCreated.emit(nativeWindows.get(2));
+  add({id: 3, windowId: 2, url, discarded: true});
+  add({id: 4, windowId: 2, active: true});
+  add({id: 5, windowId: 2, url, vivExtData: '{"panelId":"WEBPANEL_test"}'});
+  const [dest, source] = (await engine.snapshot()).windows;
+  const local = dest.trees[0].children.find(n => n.url === url);
+  const remote = source.trees[0].children.find(n => n.url === url);
+  const moves = [], creates = [];
+  browser.tabs.move = async (id, {windowId}) => {
+    moves.push(id);
+    browser.tabs.onDetached.emit(id, {oldWindowId: 2});
+    const tab = {...nativeTabs.get(id), windowId};
+    nativeTabs.set(id, tab);
+    browser.tabs.onAttached.emit(id, {newWindowId: windowId});
+    return tab;
+  };
+  browser.tabs.create = async options => {
+    creates.push(options.url);
+    const tab = nativeTab({id: 100 + creates.length, ...options});
+    nativeTabs.set(tab.id, tab);
+    return tab;
+  };
+  const tree = model.createTree('Projects'), folder = model.createFolder('Work');
+  folder.children.push(...[1,2,3].map(i => model.createTab({url, title: 'Synced ' + i})));
+  tree.children.push(folder);
+  for (let i = 0; i < 2; i++) {
+    await engine.run({type: 'open-synced-items', targetNativeWindowId: 1, merge: true, items: [tree]});
+    const after = await engine.snapshot();
+    assert.deepEqual(moves, [3]);
+    assert.deepEqual(creates, [url]);
+    assert.equal(after.windows.length, 2);
+    const [win, other] = after.windows;
+    assert.equal(win.active, dest.active);
+    assert.equal(win.trees.length, 2);
+    assert.equal(win.trees[1].children.length, 1);
+    const children = win.trees[1].children[0].children;
+    assert.equal(children.length, 3);
+    assert.deepEqual(new Set(children.map(n => n.id).filter(id => [local.id,remote.id].includes(id))), new Set([local.id,remote.id]));
+    assert.equal(nativeTabs.get(3).discarded, true);
+    assert.deepEqual(other.trees[0].children.map(n => n.title), ['Synthetic 4']);
+    assert.deepEqual(after.closed.groups, []);
+  }
+});
+
+test('Synced Add does not duplicate a refused move or file a last-tab transfer in Closed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { add, engine, browser, model, nativeWindows, nativeTabs } = await setup();
+  nativeWindows.set(2, nativeWindow(2));
+  browser.windows.onCreated.emit(nativeWindows.get(2));
+  const url = 'data:,only';
+  add({id: 2, windowId: 2, url, active: true});
+  const tree = model.createTree('Work');
+  tree.children.push(model.createTab({title: 'Only', url}));
+  const command = {type: 'open-synced-items', targetNativeWindowId: 1, merge: true, items: [tree]};
+  let creates = 0;
+  browser.tabs.create = async () => { creates++; };
+  browser.tabs.move = async () => { throw new Error('Refused'); };
+  await assert.rejects(engine.run(command), /could not be moved/);
+  assert.equal(creates, 0);
+  assert.equal((await engine.snapshot()).windows[1].trees[0].children.length, 1);
+  browser.tabs.move = async (id, {windowId}) => {
+    const tab = {...nativeTabs.get(id), windowId, active: false};
+    nativeTabs.set(id, tab);
+    nativeWindows.delete(2);
+    browser.windows.onRemoved.emit(2);
+    return tab;
+  };
+  await engine.run(command);
+  await engine.snapshot();
+  t.mock.timers.tick(250);
+  const after = await engine.snapshot();
+  assert.equal(after.windows.length, 1);
+  assert.equal(after.windows[0].trees[1].children[0].url, url);
+  assert.deepEqual(after.closed.groups, []);
+});
