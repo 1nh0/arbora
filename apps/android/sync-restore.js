@@ -103,7 +103,7 @@
           activeTabs.push(tab);
           tabIds.add(id);
         }
-        if (OpenPolicy.savedOpenEligibility(node.url).eligible) {
+        if (!OpenPolicy.isYouTubePage(node.url) && OpenPolicy.savedOpenEligibility(node.url).eligible) {
           first ??= id;
           if (node.id === active) preferred ??= id;
         }

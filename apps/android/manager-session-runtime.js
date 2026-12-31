@@ -262,6 +262,16 @@
     'chrome://newtab/', 'chrome://newtab', 'vivaldi://newtab/', 'vivaldi://newtab',
     'chrome://vivaldi-webui/startpage', 'chrome://vivaldi-webui/startpage/']);
   const isSpeedDialUrl = url => SPEED_DIAL_URLS.has(url);
+  // A direct tap may open a video. Automatic opens can start playback on a memory-constrained phone.
+  function isYouTubePage(url) {
+    try {
+      const {protocol, hostname} = new URL(url);
+      if (protocol !== 'https:' && protocol !== 'http:') return false;
+      const host = hostname.replace(/\.$/, '');
+      return ['youtube.com', 'youtu.be', 'youtube-nocookie.com'].some(domain =>
+        host === domain || host.endsWith('.' + domain));
+    } catch { return false; }
+  }
   function savedOpenEligibility(url) {
     if (isSpeedDialUrl(url)) return {eligible:true, reason:null};
     if (url === null) return {eligible:false, reason:'URL_UNAVAILABLE'};
@@ -310,6 +320,6 @@
   }
 
   return Object.freeze({LIMITS, SETTLE_MS, empty, initialize, enterScope, uuidFor, nativeFor, bind, unbindNative,
-    eligible, noteCreated, placementFor, notePlacement, placementOf, dropPlacements, plan, pruneDead, classifyRemoval, applyReplacement, linkStatus, isSpeedDialUrl, savedOpenEligibility, nativeOpenGate, isRuntime});
+    eligible, noteCreated, placementFor, notePlacement, placementOf, dropPlacements, plan, pruneDead, classifyRemoval, applyReplacement, linkStatus, isSpeedDialUrl, isYouTubePage, savedOpenEligibility, nativeOpenGate, isRuntime});
 });
 

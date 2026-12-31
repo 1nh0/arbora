@@ -207,3 +207,58 @@ test('Restore is refused when the open tabs changed after the question', async (
   await assert.rejects(env.svc.sessionFiles({type: 'RESTORE', id, token, confirmed: true}));
   assert.deepEqual(env.removed, []);
 });
+
+const video = 'https://www.youtube.com/watch?v=test';
+test('YouTube detection uses the hostname, including short and privacy-enhanced URLs', () => {
+  for (const host of ['youtube.com', 'M.YouTube.com', 'music.youtube.com.', 'youtu.be', 'www.youtube-nocookie.com']) {
+    assert.ok(Runtime.isYouTubePage('https://' + host + '/test'));
+  }
+  for (const url of [null, 'https://notyoutube.com/', 'https://youtube.com.example.org/', 'https://example.org/?next=youtu.be']) {
+    assert.equal(Runtime.isYouTubePage(url), false);
+  }
+});
+
+test('a synced Tree saves YouTube without queuing it, but a direct tap can open it', async () => {
+  const env = browser(['x']), source = device();
+  await env.svc.state();
+  source.windows[0].trees[1].children[0].url = video;
+  const group = await open(env, {device:source, nodeId:'trip'});
+  const id = env.session().activeTabs.find(t => t.url === video).id;
+  assert.equal(group.open.length, 2);
+  assert.ok(!group.open.includes(id));
+  assert.equal(group.manual, 0);
+  const single = await open(env, {device:source, nodeId:'tab-a'});
+  assert.equal(single.open.length, 1);
+  assert.equal(env.session().activeTabs.find(t => t.id === single.open[0]).url, video);
+});
+
+test('local restore skips an active YouTube tab and batch commands never start playback', async () => {
+  const env = browser(['a', 'b']);
+  env.tabs[0].url = video;
+  await env.svc.state();
+  await env.svc.sessionFiles({type:'SAVE', name:'YouTube'});
+  const id = (await env.svc.sessionFiles({type:'LIST'})).entries[0].id;
+  const {token} = await env.svc.sessionFiles({type:'PREVIEW_RESTORE', id});
+  await env.svc.sessionFiles({type:'RESTORE', id, token, confirmed:true});
+  assert.deepEqual(env.created.map(t => t.url), [url('b')]);
+  const tabId = env.session().activeTabs.find(t => t.url === video).id;
+  for (const op of [{type:'OPEN_ALL_NOT_OPEN'}, {type:'OPEN_NEXT_NOT_OPEN'}, {type:'OPEN_NEXT_NOT_OPEN', treeOrder:true, tabIds:[tabId]}]) {
+    const {result} = await env.svc.command({...op, confirmed:true});
+    assert.ok(!result.opened);
+    assert.equal(result.remaining, 0);
+  }
+  await env.svc.command({type:'OPEN_IN_BROWSER', tabId, confirmed:true});
+  assert.deepEqual(env.created.map(t => t.url), [url('b'),video]);
+});
+
+test('synced restore chooses a non-video tab even if YouTube was active', async () => {
+  const env = browser(['x']), source = device();
+  await env.svc.state();
+  source.windows[0].trees[0].children[0].url = video;
+  source.windows[0].active = 'tab-d';
+  const op = {mode:'add', device:source};
+  const {token} = await env.svc.syncRestore({...op, type:'preview'});
+  await env.svc.syncRestore({...op, type:'apply', token});
+  assert.ok(env.session().activeTabs.some(t => t.url === video));
+  assert.deepEqual(env.created.map(t => t.url), [url('a')]);
+});

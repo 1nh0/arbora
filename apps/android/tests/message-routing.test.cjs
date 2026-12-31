@@ -20,11 +20,11 @@ class Element {
   append(...nodes) { this.children.push(...nodes); }
   get text() { return this.textContent + this.children.map(n => n.text ?? n).join(''); }
 }
-async function mount() {
+async function mount(url = 'https://example.org/') {
   const nodes = {}, logs = [];
   const get = id => nodes[id] ??= new Element();
   const data = {
-    session: {inboxId:'home', folders: [{id:'home', parentId:null, name:'Inbox'}], closedTabs: [], activeTabs: [{folderId:'home', id:'t', title:'Private', url:'https://example.org/'}]},
+    session: {inboxId:'home', folders: [{id:'home', parentId:null, name:'Inbox'}], closedTabs: [], activeTabs: [{folderId:'home', id:'t', title:'Private', url}]},
     notices: {evictedCount: 3, runtimeReset: true}
   };
   const runtime = {sendMessage(_, reply) { reply({ok:true, data}); }};
@@ -34,7 +34,7 @@ async function mount() {
     window: new Element(), matchMedia: () => new Element(),
     document: {getElementById:get, createElement:() => new Element(), addEventListener() {}},
     ArboraDebug: {log:(event, info) => logs.push({event, info})},
-    AndroidSessionRuntime: {savedOpenEligibility:() => ({eligible:true})}
+    AndroidSessionRuntime: {isYouTubePage: require('../manager-session-runtime.js').isYouTubePage, savedOpenEligibility:() => ({eligible:true})}
   });
   for (const file of ['arbora-ui.js','manager-tree-ui.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), page, {filename:file});
@@ -143,4 +143,14 @@ test('successful closes are silent and partial failures survive the next success
   await close({closed:0, failed:1});
   await close({closed:1, failed:0});
   assert.match(nodes.managerStatus.text, /1 could not be closed/);
+});
+
+test('a YouTube-only list disables Open all but keeps the individual Open button', async () => {
+  const {nodes} = await mount('https://m.youtube.com/watch?v=test');
+  const [line, details] = nodes.openAllStatus.children;
+  assert.equal(line.children[0].disabled, true);
+  assert.match(details.text, /avoid autoplay/);
+  const open = details.children.at(-1).children[0].children[1];
+  assert.equal(open.text, 'Open');
+  assert.ok(!open.disabled);
 });

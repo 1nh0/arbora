@@ -598,7 +598,7 @@
       };
       for (const tab of session.activeTabs.filter(t => t.folderId === session.inboxId).sort(byOrder)) out.push(tab);
       walk(null);
-      return out.filter(t => Runtime.nativeFor(runtime, t.id) === null && Runtime.nativeOpenGate(core, t, {linked: false}).allowed);
+      return out.filter(t => Runtime.nativeFor(runtime, t.id) === null && !Runtime.isYouTubePage(t.url) && Runtime.nativeOpenGate(core, t, {linked: false}).allowed);
     }
     /** Explicit, one at a time (Open all, paced by the dashboard): open the next saved tab that isn't open, in the background. */
     async function openNextNotOpen(op) {
@@ -638,7 +638,7 @@
       if (op.confirmed !== true) fail('Opening browser tabs requires explicit confirmation.');
       const {session, runtime} = store.snapshot();
       const targets = session.activeTabs.filter(t => Runtime.nativeFor(runtime, t.id) === null &&
-        Runtime.nativeOpenGate(core, t, {linked: false}).allowed).slice(0, MAX_OPEN_ALL);
+        !Runtime.isYouTubePage(t.url) && Runtime.nativeOpenGate(core, t, {linked: false}).allowed).slice(0, MAX_OPEN_ALL);
       let opened = 0;
       const pace = targets.length > 1 && await globalThis.ArboraResources?.create('Opening tabs', targets.length, true);
       try {
@@ -798,7 +798,8 @@
       await commit(reconcile((await observe()).tabs)); // know which tabs are open before looking for the same page
       const {session, runtime} = store.snapshot();
       const plan = await parts().plan({device, merge, pick: {windowId: op.windowId, nodeId: op.nodeId, ids: op.ids}, folderId: op.folderId ?? null,
-        session, runtime, core, model: Model, newId, now: now(), iconPngs: op.iconPngs, openable: url => Runtime.savedOpenEligibility(url).eligible});
+        session, runtime, core, model: Model, newId, now: now(), iconPngs: op.iconPngs, defer: Runtime.isYouTubePage,
+        openable: url => Runtime.savedOpenEligibility(url).eligible});
       await commit(() => ({session: plan.session}));
       const {created, open, count, moved, already, manual} = plan;
       debug()?.log('open-parts', {folders: created.length, tabs: count, open: open.length, moved, already, manual});

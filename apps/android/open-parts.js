@@ -47,7 +47,7 @@
     return trees.flatMap(collect);
   }
 
-  async function plan({device, merge = false, pick, folderId = null, session, runtime, core, model, newId, now, iconPngs, openable}) {
+  async function plan({device, merge = false, pick, folderId = null, session, runtime, core, model, newId, now, iconPngs, openable, defer = () => false}) {
     // An empty Dynamic brings nothing.
     const parts = choose(device, pick).filter(part => !(part.isDefault && !part.children.length));
     if (!parts.length) throw Error('Nothing to open here. Refresh and try again.');
@@ -161,9 +161,12 @@
     const next = core.validateSession({...session, folders, activeTabs, assets,
       mixedOrder: [...mixed].map(([id, children]) => ({folderId: id, children})), revision: session.revision + 1, updatedAt: model.stamp(session, now)});
     const byId = new Map(next.activeTabs.map(t => [t.id, t]));
+    // A folder with one tab is still a batch. A direct tap on a synced tab is explicit.
+    const direct = pick.nodeId != null && parts[0].kind === 'tab';
     return {session: next, created, count: opened.length, moved,
       already: [...taken.keys()].filter(id => linked.has(id)).length,
-      open: opened.filter(id => !linked.has(id) && openable(byId.get(id).url)), manual: opened.filter(id => !openable(byId.get(id).url)).length};
+      open: opened.filter(id => !linked.has(id) && openable(byId.get(id).url) && (direct || !defer(byId.get(id).url))),
+      manual: opened.filter(id => !openable(byId.get(id).url)).length};
   }
   const api = {fromSession, choose, plan};
   if (node) module.exports = api; else globalThis.ArboraOpenParts = api;
