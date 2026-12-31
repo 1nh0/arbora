@@ -1,4 +1,4 @@
-/* Opening from Synced tabs or from a saved session keeps the structure: a Tree is created with its folders,
+/* Opening from Synced tabs or from a saved session keeps the structure: synced Add merges matching paths,
  * a folder goes where the user chose, loose tabs go to Dynamic. Pure planning: no browser tab is touched here.
  * A source ("device") is {name, icons, treeNameBoldDefault, treeNameItalicDefault, windows: [{id, order, trees}]}. */
 'use strict';
@@ -47,7 +47,7 @@
     return trees.flatMap(collect);
   }
 
-  async function plan({device, pick, folderId = null, session, runtime, core, model, newId, now, iconPngs, openable}) {
+  async function plan({device, merge = false, pick, folderId = null, session, runtime, core, model, newId, now, iconPngs, openable}) {
     // An empty Dynamic brings nothing.
     const parts = choose(device, pick).filter(part => !(part.isDefault && !part.children.length));
     if (!parts.length) throw Error('Nothing to open here. Refresh and try again.');
@@ -59,8 +59,29 @@
     const linked = new Set(runtime.bindings.map(([, id]) => id));
     loose.sort((a, b) => linked.has(b.id) - linked.has(a.id)); // an open one before a closed one
     const key = SamePage().key;
-    // A page that already waits loose in Dynamic is moved, not opened a second time. Tabs in the user's own Trees stay.
-    const take = tab => {
+    // A synced Tree or folder claims each local tab only once across the whole device.
+    // Single-page opens and saved-session copies retain the Dynamic-only behaviour.
+    const mergePaths = merge && parts.some(part => part.kind !== 'tab');
+    const byUrl = new Map();
+    if (mergePaths) {
+      for (const tab of session.activeTabs) {
+        if (!tab.url) continue;
+        if (!byUrl.has(tab.url)) byUrl.set(tab.url, []);
+        byUrl.get(tab.url).push(tab);
+      }
+    }
+    const take = (tab, parent) => {
+      if (mergePaths) {
+        const candidates = byUrl.get(tab.url) || [];
+        // Prefer a live binding, then the intended location, then a loose tab.
+        const score = t => (linked.has(t.id) ? 4 : 0) +
+          (t.folderId === parent ? 2 : t.folderId === session.inboxId ? 1 : 0);
+        let best = null;
+        for (const t of candidates) {
+          if (!taken.has(t.id) && (!best || score(t) > score(best))) best = t;
+        }
+        return best;
+      }
       const free = loose.filter(t => !taken.has(t.id) && t.url && tab.url);
       const found = free.find(t => key(t.url, t.title) === key(tab.url, tab.title)) || free.find(t => t.url === tab.url);
       return found || null;
@@ -69,7 +90,7 @@
     const depthOf = id => { let n = 0; for (let f = folders.find(x => x.id === id); f; f = folders.find(x => x.id === f.parentId)) n++; return n; };
     const place = (parent, id) => { if (!order.has(parent)) order.set(parent, []); order.get(parent).push(id); };
     function addTab(tab, parent) {
-      const found = take(tab);
+      const found = take(tab, parent);
       const customLabel = typeof tab.customName === 'string' && tab.customName ? tab.customName.slice(0, core.LIMITS.labelChars) : null;
       if (found) {
         taken.set(found.id, {folderId: parent, customLabel: found.customLabel ?? customLabel});
@@ -88,8 +109,16 @@
       // Deeper than a session allows: its contents go into the folder above.
       const level = parent === null ? 1 : (depth.get(parent) ?? depthOf(parent)) + 1;
       if (level > core.LIMITS.depth) { for (const child of item.children) await add(child, parent); return; }
+      const name = label(item.isDefault ? device.name : item.name);
+      const existing = mergePaths && folders.find(f =>
+        f.id !== session.inboxId && f.parentId === parent && f.name === name);
+      if (existing) {
+        if (parent !== null && !order.get(parent)?.includes(existing.id)) place(parent, existing.id);
+        for (const child of item.children) await add(child, existing.id);
+        return;
+      }
       const id = newId(), isTree = parent === null;
-      const folder = {id, type: isTree ? 'tree' : 'folder', name: label(item.isDefault ? device.name : item.name), parentId: parent,
+      const folder = {id, type: isTree ? 'tree' : 'folder', name, parentId: parent,
         order: folders.filter(f => f.parentId === parent).length, icon: await iconFor(item.iconId),
         color: isTree && typeof item.color === 'string' && /^#[\da-f]{6}$/i.test(item.color) ? item.color : null, ...(!isTree && item.iconMode && {iconMode: item.iconMode})};
       if (isTree) {
@@ -115,6 +144,14 @@
     const activeTabs = tabs.map((t, i) => [taken.has(t.id) ? {...t, ...taken.get(t.id)} : t, rank.has(t.id) ? 1e7 + rank.get(t.id) : i])
       .sort((a, b) => a[1] - b[1]).map(([t]) => { const n = groups.get(t.folderId) || 0; groups.set(t.folderId, n + 1); return {...t, order: n}; });
     const mixed = new Map((session.mixedOrder || []).map(entry => [entry.folderId, entry.children]));
+    // Rebuild source ordering too, so moved tabs leave no stale mixed-order IDs.
+    let moved = 0;
+    for (const t of session.activeTabs) {
+      if (taken.has(t.id) && taken.get(t.id).folderId !== t.folderId) {
+        moved++;
+        if (!order.has(t.folderId)) order.set(t.folderId, []);
+      }
+    }
     for (const [parent, ids] of order) {
       const shown = [...folders.filter(f => f.parentId === parent).sort(byOrder), ...activeTabs.filter(t => t.folderId === parent)].map(x => x.id);
       const before = mixed.get(parent) || runtime.syncedOrder?.[parent] || [];
@@ -124,7 +161,7 @@
     const next = core.validateSession({...session, folders, activeTabs, assets,
       mixedOrder: [...mixed].map(([id, children]) => ({folderId: id, children})), revision: session.revision + 1, updatedAt: model.stamp(session, now)});
     const byId = new Map(next.activeTabs.map(t => [t.id, t]));
-    return {session: next, created, count: opened.length, moved: [...taken].filter(([, to]) => to.folderId !== session.inboxId).length,
+    return {session: next, created, count: opened.length, moved,
       already: [...taken.keys()].filter(id => linked.has(id)).length,
       open: opened.filter(id => !linked.has(id) && openable(byId.get(id).url)), manual: opened.filter(id => !openable(byId.get(id).url)).length};
   }

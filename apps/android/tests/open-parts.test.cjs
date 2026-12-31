@@ -67,14 +67,40 @@ test('a Tree is created with its folders, order, icon, colour and font; only its
   assert.equal((await env.svc.state()).session.activeTabs.length, 4, 'no duplicates');
 });
 
-test('a page in one of the user\'s own Trees stays there and a second copy opens', async () => {
-  const env = browser(['a']);
-  const {session} = await env.svc.state();
-  const {result: {folderId}} = await env.svc.command({type: 'CREATE_FOLDER', name: 'Mine', parentId: null});
-  await env.svc.command({type: 'MOVE_TABS', tabIds: [session.activeTabs[0].id], folderId});
+test('synced Add moves live tabs out of other Trees and nested folders, preserving unrelated tabs', async () => {
+  const env = browser(['x', 'a', 'b']);
+  await saved(env);
+  const before = env.session();
   const result = await open(env, {nodeId: 'trip'});
-  assert.deepEqual(outline(env.session(), named(env.session(), 'Mine')), ['a']);
-  assert.deepEqual([result.moved, result.open.length], [0, 3]);
+  const s = env.session();
+  assert.deepEqual(outline(s, named(s, 'Work')), [{Sub: []}]);
+  assert.deepEqual(outline(s, inbox(s)), ['x']);
+  assert.deepEqual(outline(s, named(s, 'Trip')), ['a', {Hotels: ['b', {Later: []}]}, 'c']);
+  assert.deepEqual([result.moved, result.already, result.open.length], [2, 2, 1]);
+  assert.ok(before.activeTabs.every(t => s.activeTabs.some(row => row.id === t.id)));
+  await env.svc.command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, tabIds: result.open});
+  assert.deepEqual(env.created.map(c => c.url), [url('c')]);
+  const again = await open(env, {nodeId: 'trip'});
+  assert.deepEqual([again.created, again.open, again.moved, again.already], [[], [], 0, 3]);
+  assert.deepEqual(env.session().folders, s.folders);
+  assert.deepEqual(outline(env.session(), named(s, 'Trip')), outline(s, named(s, 'Trip')));
+  assert.deepEqual(env.removed, []);
+});
+
+test('one match per URL occurrence across synced windows, including repeated paths', async () => {
+  const env = browser(['a', 'b', 'c', 'd']);
+  await env.svc.state();
+  const source = device();
+  source.windows.push({id: 'second', order: 1, trees: [
+    {kind: 'tree', id: 'other', name: 'Trip', children: [
+      {kind: 'folder', id: 'nested', name: 'Hotels', children: [{...tab('a'), id: 'second-a'}]}]}]});
+  const result = await open(env, {device: source});
+  assert.deepEqual([result.already, result.open.length], [4, 1]);
+  assert.deepEqual(outline(env.session(), named(env.session(), 'Trip')), ['a', {Hotels: ['b', {Later: []}, 'a']}, 'c']);
+  const again = await open(env, {device: source});
+  assert.deepEqual(again.open, result.open);
+  assert.deepEqual(again.created, []);
+  assert.equal(env.session().activeTabs.length, 5);
 });
 
 test('a folder goes where the user chose, with its subfolders, and is refused without a place', async () => {
