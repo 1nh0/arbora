@@ -1,4 +1,4 @@
-import { isPanelTab } from './native-tab-filter.js';
+import { isPanelTab, readNativeWindows } from './native-tab-filter.js';
 import { browserTabsInOrder } from './restart-matching.js';
 import { tabsInOrder } from './tree-operations.js';
 import { measure } from './experiment-timing.js';
@@ -13,7 +13,7 @@ export function marker(url) {
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function inventory() {
-  return (await chrome.windows.getAll({populate:true,windowTypes:['normal']}))
+  return (await readNativeWindows(chrome))
     .filter(w=>!w.incognito)
     .map(w=>({...w,tabs:browserTabsInOrder(w).filter(t=>!isPanelTab(t))}));
 }

@@ -204,7 +204,15 @@ export async function openSessionPart({ trees, icons, synced = false }, reciproc
 }
 
 // `placeId`: where a folder goes (5). `session`: the item comes from a saved session, whose icons are this browser's kind.
-export async function openSyncedPart({ item, icons = {}, placeId, session = false }, nativeWindowId, reciprocity) {
+export async function openSyncedPart({ item, trees, icons = {}, placeId, session = false, merge = false }, nativeWindowId, reciprocity) {
+  if (merge && !session && Array.isArray(trees)) {
+    if (!trees.length || trees.some(tree => tree?.kind !== 'tree' || tree.isDefault)) throw new Error('Invalid synced Trees.');
+    const iconIds = await matchSyncedTreeIcons(trees, icons);
+    const document = { trees: { windows: [{ id: 'part', trees }] } };
+    const items = replacementState(document, iconIds).windows[0].trees;
+    if (!items.length) return;
+    return reciprocity.run({type:'open-synced-items', items, merge:true, targetNativeWindowId:nativeWindowId});
+  }
   if (!item || !['tree', 'folder'].includes(item.kind)) throw new Error('The synced item is no longer available.');
   const wrapper = item.kind === 'tree' ? item : {
     id: 'synced-folder-root', kind: 'tree', name: item.name, isDefault: false,
@@ -218,7 +226,7 @@ export async function openSyncedPart({ item, icons = {}, placeId, session = fals
   const [window] = replacementState(document, await (session ? matchTreeIcons(icons) : matchSyncedTreeIcons([wrapper], icons))).windows;
   const namedTrees = window.trees.filter((tree) => !tree.isDefault);
   const items = item.kind === 'folder' ? [namedTrees[0]?.children[0]] : namedTrees;
-  return reciprocity.run({ type: 'open-synced-items', items, targetNativeWindowId: nativeWindowId,
+  return reciprocity.run({ type: 'open-synced-items', items, merge: merge && !session, targetNativeWindowId: nativeWindowId,
     ...(typeof placeId === 'string' && { placeId }) });
 }
 

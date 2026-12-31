@@ -598,7 +598,7 @@
       };
       for (const tab of session.activeTabs.filter(t => t.folderId === session.inboxId).sort(byOrder)) out.push(tab);
       walk(null);
-      return out.filter(t => Runtime.nativeFor(runtime, t.id) === null && Runtime.nativeOpenGate(core, t, {linked: false}).allowed);
+      return out.filter(t => Runtime.nativeFor(runtime, t.id) === null && !Runtime.isYouTubePage(t.url) && Runtime.nativeOpenGate(core, t, {linked: false}).allowed);
     }
     /** Explicit, one at a time (Open all, paced by the dashboard): open the next saved tab that isn't open, in the background. */
     async function openNextNotOpen(op) {
@@ -638,12 +638,19 @@
       if (op.confirmed !== true) fail('Opening browser tabs requires explicit confirmation.');
       const {session, runtime} = store.snapshot();
       const targets = session.activeTabs.filter(t => Runtime.nativeFor(runtime, t.id) === null &&
-        Runtime.nativeOpenGate(core, t, {linked: false}).allowed).slice(0, MAX_OPEN_ALL);
+        !Runtime.isYouTubePage(t.url) && Runtime.nativeOpenGate(core, t, {linked: false}).allowed).slice(0, MAX_OPEN_ALL);
       let opened = 0;
-      for (const tab of targets) {
-        if (Runtime.nativeFor(store.snapshot().runtime, tab.id) !== null) continue; // linked meanwhile
-        await openInBrowser({tabId: tab.id, confirmed: true});
-        opened++;
+      const pace = targets.length > 1 && await globalThis.ArboraResources?.create('Opening tabs', targets.length, true);
+      try {
+        for (const tab of targets) {
+          if (Runtime.nativeFor(store.snapshot().runtime, tab.id) !== null) continue;
+          if (pace && !await pace.before()) break;
+          const outcome = await openInBrowser({tabId: tab.id, confirmed: true});
+          if (pace) pace.advance(outcome?.result?.nativeId);
+          opened++;
+        }
+      } finally {
+        if (pace) await pace.finish();
       }
       return {result: {opened, remaining: Math.max(0, targets.length - opened)}};
     }
@@ -786,12 +793,13 @@
       if (runtime.pendingNativeOpen || runtime.restoreClose?.length) fail('Review the unfinished browser operation first.');
     }
     /** Puts the chosen Trees, folders and tabs into the Tree. The page then opens `open`, one tab after another. */
-    async function openParts(device, op) {
+    async function openParts(device, op, merge = false) {
       requireNoPending();
       await commit(reconcile((await observe()).tabs)); // know which tabs are open before looking for the same page
       const {session, runtime} = store.snapshot();
-      const plan = await parts().plan({device, pick: {windowId: op.windowId, nodeId: op.nodeId, ids: op.ids}, folderId: op.folderId ?? null,
-        session, runtime, core, model: Model, newId, now: now(), iconPngs: op.iconPngs, openable: url => Runtime.savedOpenEligibility(url).eligible});
+      const plan = await parts().plan({device, merge, pick: {windowId: op.windowId, nodeId: op.nodeId, ids: op.ids}, folderId: op.folderId ?? null,
+        session, runtime, core, model: Model, newId, now: now(), iconPngs: op.iconPngs, defer: Runtime.isYouTubePage,
+        openable: url => Runtime.savedOpenEligibility(url).eligible});
       await commit(() => ({session: plan.session}));
       const {created, open, count, moved, already, manual} = plan;
       debug()?.log('open-parts', {folders: created.length, tabs: count, open: open.length, moved, already, manual});
@@ -1182,7 +1190,7 @@
         const {session, runtime} = store.snapshot();
         if (op.type === 'pending') return {remaining:runtime.restoreClose?.length || 0, review:runtime.restoreReview || 0};
         if (op.type === 'retry') { log('retry-close'); return finishRestoreClose(); }
-        if (op.type === 'open') return openParts(op.device, op);
+        if (op.type === 'open') return openParts(op.device, op, true);
         if (!['preview','apply'].includes(op.type) || !['add','replace'].includes(op.mode)) fail('Unknown restore option.');
         if (runtime.pendingNativeOpen || runtime.restoreClose?.length) {
           log('blocked', {pendingNativeOpen:Boolean(runtime.pendingNativeOpen), restoreClose:runtime.restoreClose?.length || 0});

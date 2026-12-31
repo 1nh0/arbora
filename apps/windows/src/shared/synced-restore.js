@@ -1,5 +1,5 @@
 // Rev.10: Restore… for synced items. Pure helpers (no browser APIs) so the rules can be unit tested.
-// Modes: 'add' = today's Open, 'replace' = replace the current session (rule I4), 'window' = a new window.
+// Modes: 'add' = merge into this window, 'replace' = replace the current session (rule I4), 'window' = a new window.
 export const restoreModes = ['add', 'replace', 'window'];
 
 const defaultTree = () => ({
@@ -36,8 +36,7 @@ export function syncedReplaceWindows(scope, { windows, item, deviceName }) {
 
 export function restoreWords(scope) {
   return {
-    add: scope === 'tree' ? 'Adds it as a new Tree in this window.'
-      : scope === 'folder' ? 'Adds it below the active tab in this window.' : 'Opens it in a new window.',
+    add: 'Merges into this window. Matching tabs move from other Trees and normal windows. Only missing tabs open. Moving the last tab may close its old window.',
     replace: scope === 'device' ? 'Closes everything open and opens one window for each synced window.'
       : 'Closes everything open and opens this in one new window.',
     window: scope === 'device' ? 'Opens one new window for each synced window.' : 'Opens it in a new window.',

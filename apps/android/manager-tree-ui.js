@@ -34,6 +34,7 @@
 
 // Both Manager surfaces and the worker use the same Android-only URL policy.
  ManagerTreeUI.savedOpenAllowed = url => globalThis.AndroidSessionRuntime.savedOpenEligibility(url).eligible;
+ const batchAllowed = url => ManagerTreeUI.savedOpenAllowed(url) && !globalThis.AndroidSessionRuntime.isYouTubePage(url);
  ManagerTreeUI.closedDisplayLimit = function(value) {
    if (value === 'all') return Infinity;
    const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
@@ -239,7 +240,7 @@ ManagerTreeUI.mount=function(options={}){
   // The selected saved tabs that aren't open and that Arbora is allowed to open.
   function selectedNotOpen() {
     if (!state.selected.size || !state.data) return [];
-    return notOpenTabs().filter(t => state.selected.has(t.id) && ManagerTreeUI.savedOpenAllowed(t.url));
+    return notOpenTabs().filter(t => state.selected.has(t.id) && batchAllowed(t.url));
   }
   function setBarSmall(value) {
     barSmall = value;
@@ -726,7 +727,7 @@ ManagerTreeUI.mount=function(options={}){
       const canOpen=ManagerTreeUI.savedOpenAllowed(tab.url);
       open.setAttribute('aria-label','Open saved tab '+tabLabel(tab));
       if (!canOpen) { open.disabled=true; open.textContent='Manual only'; open.title='This page cannot be opened automatically.'; }
-      const message=create('small','muted',canOpen ? openFeedback.get(tab.id)||'' : 'Open manually in Vivaldi.');
+      const message=create('small','muted',canOpen ? openFeedback.get(tab.id) || (globalThis.AndroidSessionRuntime.isYouTubePage(tab.url) ? 'Skipped by Open all to avoid autoplay. Tap Open to view.' : '') : 'Open manually in Vivaldi.');
       message.dataset.savedOpenFeedback=tab.id;
       message.setAttribute('role','status');
       label.append(message);
@@ -737,9 +738,9 @@ ManagerTreeUI.mount=function(options={}){
   }
   function openAllButton() {
     const b = create('button', '', 'Open all'); b.type = 'button'; b.setAttribute('aria-label', 'Open all saved tabs that are not open');
-    b.disabled = !notOpenTabs().some(t=>ManagerTreeUI.savedOpenAllowed(t.url));
+    b.disabled = !notOpenTabs().some(t=>batchAllowed(t.url));
     b.addEventListener('click', async () => {
-      const eligible=notOpenTabs().filter(t=>ManagerTreeUI.savedOpenAllowed(t.url)).length;
+      const eligible=notOpenTabs().filter(t=>batchAllowed(t.url)).length;
       if (!eligible) return;
       if (await confirmTabs('Open', eligible, 'Open ' + eligible + ' saved tabs in Vivaldi, one at a time? Each tab finishes loading before the next opens, in the background. You can stop at any time in Settings › Status.'))
         await openAllPaced(eligible);
@@ -752,7 +753,7 @@ ManagerTreeUI.mount=function(options={}){
   const stopButton = () => {
     const b = create('button', '', 'Stop'); b.type = 'button'; b.disabled = Boolean(openRun?.stopping);
     b.setAttribute('aria-label', 'Stop opening saved tabs');
-    b.addEventListener('click', () => { if (openRun) { openRun.stopping = true; renderNotices(); } });
+    b.addEventListener('click', () => { if (openRun) { openRun.stopping = true; openRun.pace?.control('cancel'); renderNotices(); } });
     return b;
   };
   function openProgressBar(run) {
@@ -818,7 +819,7 @@ ManagerTreeUI.mount=function(options={}){
     if (stay) {
       while (state.busy) await sleep(100);
       if (added.open.length) {
-        if ((await command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, tabIds: added.open}))?.result?.opened) globalThis.ArboraDebug?.log('opened-in-dynamic');
+        if ((await command({type: 'OPEN_IN_BROWSER', confirmed: true, tabId: added.open[0], background: true, activateIfAlreadyOpen: true}))?.result?.opened) globalThis.ArboraDebug?.log('opened-in-dynamic');
       } else if (added.already) status('This page is already open, in Dynamic.', 'auto');
     } else {
       for (const id of [folderId, ...added.created]) if (id) setExpanded('folder:' + id, true);
@@ -840,14 +841,23 @@ ManagerTreeUI.mount=function(options={}){
     renderNotices();
     let ended = 'finished';
     try {
+      if (total > 1 && globalThis.ArboraResources) {
+        openRun.pace = await globalThis.ArboraResources.create('Opening tabs', total, true, undefined, () => {
+          openRun.stopping = true;
+          renderNotices();
+        });
+      }
       while (!openRun.stopping) {
         // Another command is running (command() would skip this one): wait for it instead of stopping.
         if (state.busy) { await new Promise(resolve => setTimeout(resolve, 150)); continue; }
+        if (openRun.pace && !await openRun.pace.before()) break;
+        if (openRun.stopping || state.busy) continue;
         const result = await command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, ...(tabIds && {tabIds}), ...(treeOrder && {treeOrder})});
         const r = result?.result;
         if (!r) { ended = 'failed'; break; }      // command() already showed the error
         if (!r.opened) break;                      // nothing left
         openRun.done++;
+        openRun.pace?.advance(r.nativeId);
         openRun.total = Math.max(openRun.total, openRun.done + r.remaining);
         renderNotices();
         const load = await waitForLoad(r.nativeId);
@@ -856,6 +866,7 @@ ManagerTreeUI.mount=function(options={}){
       }
       if (openRun.stopping) ended = 'stopped';
     } finally {
+      await openRun.pace?.finish();
       const done = openRun.done;
       globalThis.ArboraDebug?.log('open-all-end', {ended, opened: done});
       openRun = null;
@@ -1084,7 +1095,7 @@ ManagerTreeUI.mount=function(options={}){
     if (!tabIds.length) return;
     const already = state.selected.size - tabIds.length;
     if (!await confirmTabs('Open', tabIds.length, 'Open ' + tabs(tabIds.length) + ' in Vivaldi, one at a time? Each tab finishes loading before the next opens, in the background.' +
-      (already ? ' ' + plural(already, 'selected tab is', 'selected tabs are') + ' already open or can’t be opened by Arbora, and stay as they are.' : '') +
+      (already ? ' ' + plural(already, 'selected tab is', 'selected tabs are') + ' already open or excluded from automatic opening.' : '') +
       ' You can stop at any time in Settings › Status.')) return;
     clearSelection();
     renderTree();

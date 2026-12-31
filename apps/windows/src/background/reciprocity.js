@@ -1,5 +1,5 @@
 import { encodeBase64 } from '../shared/session-crypto.js';
-import { isPanelTab } from './native-tab-filter.js';
+import { isPanelTab, readNativeWindows } from './native-tab-filter.js';
 import { measure } from './experiment-timing.js';
 import { placementInventory, checkRestartPlacement } from './restart-placement.js';
 import { activateTab, createFolder, createTab, createWindow, FOLDER_DEPTH_ERROR, MAX_FOLDER_DEPTH, seedLastActive, windowTitles } from '../shared/live-model.js';
@@ -15,6 +15,8 @@ import { applyMove, findItem, folderContents, moveSources, planClosedDrop, planM
 import { openPrivateWindow } from '../shared/private-window.js';
 import { timing } from './timing.js';
 import { demandIdentity, canWaitAsPending, PLACEHOLDER_PATH, pendingUrl, placeholderUrl, readPendingUrl, readPlaceholderUrl } from '../shared/placeholder.js';
+
+import '../../resources.js';
 
 const BINDINGS = 'reciprocityBindings';
 const STARTUP_QUIET_MS = 2000;
@@ -125,8 +127,96 @@ export function startReciprocity(browser, liveState, {
   // Debug timing log (measurement build, timing.js): normal windows only.
   const T = incognito ? { mark() {}, start() {}, end() {}, active: () => false, placeholderCreated() {}, count() {}, add() {}, max() {}, elapsed: () => 0 } : timing;
   if (!incognito) timing.attach(browser);
+
+  // A replacement must finish binding its placeholders before it can be
+  // cancelled safely. Pace actual page requests, including pending registration.
+  let logTail = Promise.resolve();
+  function recordResources(event, data) {
+    T.mark(event, data);
+    if (!browser.storage?.session) return;
+    const {label,done,total,state,free,cpu} = data;
+    const line = [new Date().toISOString(), label, done+'/'+total, event, state,
+      Number.isFinite(free) ? free.toFixed(1)+'% RAM free' : '',
+      Number.isFinite(cpu) ? cpu.toFixed(1)+'% CPU' : ''].filter(Boolean).join(' · ');
+    logTail = logTail.then(async () => {
+      const {resourceActivity = []} = await browser.storage.session.get('resourceActivity');
+      await browser.storage.session.set({resourceActivity:[...resourceActivity.slice(-99),line]});
+    }).catch(()=>{});
+  }
+
+  async function pacing(label, count, binding=false) {
+    if (count < 2 || incognito || !browser.runtime?.id) return null;
+    return globalThis.ArboraResources.create(label, count, false, recordResources, undefined, binding);
+  }
+
+  // After old windows have closed, dropping queued rows would lose saved state.
+  // Keep binding cancellable only before replacement starts. Group local
+  // placeholders, but pace direct navigations individually.
+  async function bindRows(jobs, open, local) {
+    const pace = await pacing('Preparing session', jobs.length, true);
+    try {
+      if (!pace?.enabled) return await inBatches(jobs, open, PENDING_BATCH);
+      for (let i=0; i<jobs.length;) {
+        await pace.before();
+        let end=i+1;
+        if (local(jobs[i])) {
+          while (end<jobs.length && end-i<8 && local(jobs[end])) end++;
+        }
+        if (local(jobs[i])) {
+          await inBatches(jobs.slice(i,end),open,3);
+          pace.advance(undefined,end-i);
+        } else {
+          const tab = await open(jobs[i]);
+          pace.advance(tab?.id);
+        }
+        i=end;
+      }
+    } finally {
+      await pace?.finish();
+    }
+  }
+
+  async function openSeries(label, items, open, obsolete = () => false) {
+    const pace = await pacing(label, items.length);
+    try {
+      for (const item of items) {
+        if (obsolete() || (pace && !await pace.before(obsolete))) return false;
+        const tab = await open(item);
+        pace?.advance(tab?.id);
+      }
+      return true;
+    } finally {
+      await pace?.finish();
+    }
+  }
   // v0.2 timing: operations waiting in the queue below (sampled each second).
   let queueLength = 0;
+  let waking = false;
+  let opening = false;
+  let directActivation = Promise.resolve();
+
+  function dispatch(command) {
+    if (command.type === 'wake-tabs') return wakeTabs(command);
+    // Tree imports must bind a complete set of native IDs in one transaction.
+    // The activate command only calls browser APIs. The onActivated listener
+    // still serializes the model update and checks which tab remains active.
+    if (opening && command.type === 'activate' && !command.probe) {
+      const result = directActivation.then(() => run(command));
+      directActivation = result.catch(() => {});
+      return result;
+    }
+    return enqueue(async () => {
+      if (!['open-synced-tabs', 'open-synced-items', 'open-trees-window', 'restore-closed'].includes(command.type)) {
+        return run(command);
+      }
+      opening = true;
+      try { return await run(command); }
+      finally {
+        opening = false;
+        await directActivation;
+      }
+    }, false);
+  }
   let activationProbe, experimentReplacing=false, restoreGeneration=0;
   const observedDemand=new Map();
   const selectedDemand=new Set();
@@ -393,12 +483,21 @@ export function startReciprocity(browser, liveState, {
       T.mark('worker: panel Trees ready to send', { waitedInQueueMs: Math.round(performance.now() - asked) });
       return result;
     },
-    run: (command) => enqueue(() => run(command), false),
+    run: dispatch,
     // v0.2 timing: how many operations wait in the queue.
     queueLength: () => queueLength,
     replaceSession: (prepare, observeVerification) => enqueue(async () => {
       T.mark('replace: started (queue reached)');
       const { state, modified, sourceIds, experiment, fresh } = await prepare(snapshot());
+      const count = state.windows.reduce((n, win) => n + [...tabsInOrder(win.trees)].length, 0);
+      const preflight = await pacing('Checking session', count);
+      if (preflight) {
+        try {
+          if (!await preflight.before()) throw new Error('Restore cancelled before changing windows.');
+        } finally {
+          await preflight.finish();
+        }
+      }
       if (!experiment) return replaceStandardSession(state, modified, sourceIds, { fresh });
       return replaceSession(state, modified, sourceIds, experiment);
     }, false).then(async ({failures, verification = 0}) => {
@@ -498,7 +597,7 @@ export function startReciprocity(browser, liveState, {
   }
 
   function getNativeWindows() {
-    return browser.windows.getAll({ ...NORMAL_WINDOWS, populate: true });
+    return readNativeWindows(browser);
   }
 
   // --D-- LT17: an extension panel can fire onCreated without being listed by tabs.query.
@@ -746,7 +845,7 @@ export function startReciprocity(browser, liveState, {
 
   async function change(edit, { bindings = false, reveal, saved, nativeWindows, waitForSave = false } = {}) {
     const changeStarted = performance.now();
-    const native = incognito ? [] : nativeWindows ?? (bindings ? await getNativeWindows().catch(() => []) : []);
+    const native = incognito ? [] : nativeWindows ?? (bindings ? await browser.windows.getAll({ ...NORMAL_WINDOWS, populate: true }).catch(() => []) : []);
     if (bindings && !nativeWindows) T.add('readWindowsMs', performance.now() - changeStarted);
     const saveStarted = performance.now();
     const save = state.update((draft) => {
@@ -829,6 +928,8 @@ export function startReciprocity(browser, liveState, {
   }
 
   async function replaceStandardSession(replacement, modified, sourceIds = new Map(), { fresh = false } = {}) {
+    restoreGeneration++;
+    registration.failed.clear();
     const before = (await getNativeWindows()).filter((window) => normal(window) && tracksWindow(window));
     T.mark('replace: read open windows', { windows: before.length, tabs: before.reduce((sum, { tabs: list }) => sum + (list?.length ?? 0), 0) });
     const opened = [];
@@ -1031,11 +1132,12 @@ export function startReciprocity(browser, liveState, {
         if (placeholder && kind !== 'navigate') T.placeholderCreated(tab.id);
         T.mark(kind === 'navigate' ? `kept tab sent back (${placeholder ? 'placeholder' : 'loaded'})` : `tab created (${placeholder ? 'placeholder' : 'loaded'})`,
           { tab: true, ms: since(started), tabId: tab.id, ...(!placeholder && { url: node.url }) });
+        return tab;
       };
       T.mark('replace: creating tabs', { tabs: jobs.length,
         placeholders: jobs.filter(({ node }) => firstAddress(node.url, node.title) !== node.url).length,
         sendBack: jobs.filter(({ kind }) => kind === 'navigate').length, batch: PENDING_BATCH });
-      await inBatches(jobs, openJob, PENDING_BATCH);
+      await bindRows(jobs, openJob, ({node}) => canWaitAsPending(node.url));
       T.mark('replace: all tabs created');
       for (const plan of plans) {
         if (!plan.opened) continue;
@@ -1138,6 +1240,7 @@ export function startReciprocity(browser, liveState, {
   }
 
   async function replaceSession(replacement, modified, sourceIds = new Map(), experiment = {}) {
+    registration.failed.clear();
     restoreGeneration++;readyBulkWindows=0;observedDemand.clear();selectedDemand.clear();measure.field("unintended_background_commits",0);
     const matchStart=performance.now();
     const before = (await measure.step('enumerate',getNativeWindows)).filter((window) => normal(window) && tracksWindow(window));
@@ -1273,7 +1376,9 @@ export function startReciprocity(browser, liveState, {
             const bulkRows = savedTabs.filter(node => node !== first && canWaitAsPending(node.url));
             const bulk = experiment.route === 'bulk' && bulkRows.length > 0;
             if (bulk) {
-              const rows = [first, ...bulkRows];
+              // Limit the initial native batch. Remaining placeholders keep
+              // their demand identities and are placed by the normal jobs below.
+              const rows = [first, ...(browser.runtime?.id && !incognito ? bulkRows.slice(0,7) : bulkRows)];
               const urls = rows.map((row, i) => i ? firstAddress(row.url, row.title, { run: experiment.id, win: window.id, row: row.id }) : row.url);
               native = await measure.step('bulk-window-create',()=>browser.windows.create({ url: urls, focused: false }),urls.length);
               rows.slice(1).forEach((row,i)=>writtenDemand.set(row.id,urls[i+1]));
@@ -1369,11 +1474,12 @@ export function startReciprocity(browser, liveState, {
         if (placeholder && kind !== 'navigate') T.placeholderCreated(tab.id);
         T.mark(kind === 'navigate' ? `kept tab sent back (${placeholder ? 'placeholder' : 'loaded'})` : `tab created (${placeholder ? 'placeholder' : 'loaded'})`,
           { tab: true, ms: since(started), tabId: tab.id, ...(!placeholder && { url: node.url }) });
+        return tab;
       };
       T.mark('replace: creating tabs', { tabs: jobs.length,
         placeholders: jobs.filter(({ node }) => firstAddress(node.url, node.title) !== node.url).length,
         sendBack: jobs.filter(({ kind }) => kind === 'navigate').length, batch: PENDING_BATCH });
-      await measure.step('create-batches',()=>inBatches(jobs, job=>measure.step('tab-'+job.kind,()=>openJob(job)), PENDING_BATCH),jobs.length,'create_ms');
+      await measure.step('create-batches',()=>bindRows(jobs, job=>measure.step('tab-'+job.kind,()=>openJob(job)), ({node})=>canWaitAsPending(node.url)),jobs.length,'create_ms');
       // Bulk starts with the active page and leaves special background pages for individual jobs.
       // Restore and verify the complete native strip order once every requested tab exists.
       for (const plan of plans.filter(plan => plan.bulk)) {
@@ -1704,8 +1810,34 @@ export function startReciprocity(browser, liveState, {
         if (!queue.length) return;
         if (!round) T.mark('loading: start', { pending: queue.length, rhythm: REGISTER, waitMs: REGISTER_WAIT_MS });
         T.mark('loading: round', { round: ++round, tabs: queue.length });
-        await inRhythm(queue, (id, state) => registerTab(commits, id, state), REGISTER,
-          (target) => T.mark('loading: rhythm', { target }));
+        const pace = await pacing('Loading saved pages', queue.length);
+        if (!pace) {
+          await inRhythm(queue, (id, state) => registerTab(commits, id, state), REGISTER,
+            (target) => T.mark('loading: rhythm', { target }));
+        } else {
+          const pending = new Set();
+          const generation = restoreGeneration;
+          try {
+            for (const id of queue) {
+              if (pending.size >= 3) await Promise.race(pending);
+              if (generation !== restoreGeneration || restoring) break;
+              if (!await pace.before(() => generation !== restoreGeneration || restoring)) {
+                if (generation !== restoreGeneration || restoring) break;
+                // Keep the placeholders usable on demand. Do not requeue on the next event.
+                for (const row of queue) registration.failed.set(row, REGISTER_ATTEMPTS);
+                break;
+              }
+              if (generation !== restoreGeneration || restoring) break;
+              const job = registerTab(commits, id, {inFlight: pending.size + 1, target: 3})
+                .catch(onError).finally(() => pending.delete(job));
+              pending.add(job);
+              pace.advance();
+            }
+          } finally {
+            await Promise.allSettled(pending);
+            await pace.finish();
+          }
+        }
         // Let the browser events of this round reach the Trees before looking for pending tabs again.
         await new Promise((resolve) => setTimeout(resolve, REGISTER_PAUSE_MS));
         await enqueue(() => {}, false).catch(() => {});
@@ -2335,12 +2467,16 @@ export function startReciprocity(browser, liveState, {
     return browser.tabs.create({ windowId, url: node.url, active: false });
   }
 
-  async function reopenTabs(nodes, windowId, priorActive, opened) {
+  async function reopenTabs(nodes, windowId, priorActive, opened, pace) {
     for (const node of tabsInOrder(nodes)) {
+      if (pace && !await pace.before()) break;
       try {
-        opened.set(node.id, await openClosedTab(node, windowId, priorActive));
+        const tab = await openClosedTab(node, windowId, priorActive);
+        opened.set(node.id, tab);
+        pace?.advance(tab.id);
       } catch {
-        // CL4: the failed tab stays in Closed, and the remaining tabs can still reopen.
+        // Failed and cancelled tabs stay in Closed.
+        pace?.advance();
       }
     }
   }
@@ -2375,9 +2511,10 @@ export function startReciprocity(browser, liveState, {
     return activated;
   }
 
-  async function reopen(original, nodes, windowId, priorActive, active) {
+  async function reopen(original, nodes, windowId, priorActive, active, pace) {
     const opened = new Map();
-    await reopenTabs(nodes, windowId, priorActive, opened);
+    await reopenTabs(nodes, windowId, priorActive, opened, pace);
+    if (!opened.size && pace?.stopped) return false;
     if (active && opened.size) await activateRestored(opened.values().next().value, windowId, true);
     const nativeActive = await browser.tabs.query({ active: true });
     let reveal;
@@ -2389,17 +2526,19 @@ export function startReciprocity(browser, liveState, {
     return opened.size < [...tabsInOrder(nodes)].length;
   }
 
-  async function reopenWindow(group, key, active, priorActive) {
+  async function reopenWindow(group, key, active, priorActive, pace) {
     const trees = group.items.filter(({ kind }) => kind === 'tree');
     const nodes = [...tabsInOrder(trees)];
     const opened = new Map();
     let native;
     for (const [index, node] of nodes.entries()) {
+      if (pace && !await pace.before()) return false;
       native = await openWindowWithClosedTab(node, priorActive).catch(() => null);
+      pace?.advance(native?.tabs?.[0]?.id);
       if (!native) continue; // CL4: try the next tab; this one remains in Closed.
       opened.set(node.id, native.tabs[0]);
       priorActive.set(native.id, native.tabs[0].id);
-      await reopenTabs(nodes.slice(index + 1), native.id, priorActive, opened);
+      await reopenTabs(nodes.slice(index + 1), native.id, priorActive, opened, pace);
       break;
     }
     const failed = opened.size < nodes.length;
@@ -2443,19 +2582,22 @@ export function startReciprocity(browser, liveState, {
       native ??= await browser.windows.create({ url: (nodes[firstIndex] && openUrl(nodes[firstIndex])) || 'about:blank', focused: true });
       const [first] = native.tabs;
       const opened = new Map(nodes[firstIndex] ? [[nodes[firstIndex].id, first]] : []);
+      let complete = true;
       if (synced) {
         // NS5 / YO: synced background tabs open as pending tabs and are registered later (session change 2).
         T.start('synced', { into: 'new window', tabs: nodes.length });
         await openRecorded(nodes.slice(firstIndex + 1), openUrl,
           (node, url) => browser.tabs.create({ windowId: native.id, url, active: false }), opened);
       } else {
-        for (const node of nodes.slice(firstIndex + 1)) {
+        complete = await openSeries('Opening saved tabs', nodes.slice(firstIndex + 1), async node => {
           try {
-            opened.set(node.id, await browser.tabs.create({ windowId: native.id, url: openUrl(node), active: false }));
+            const tab = await browser.tabs.create({ windowId: native.id, url: openUrl(node), active: false });
+            opened.set(node.id, tab);
+            return tab;
           } catch {
-            // The tabs that opened still join the window; the user is told below.
+            // Bind the tabs that did open.
           }
-        }
+        });
       }
       const failed = opened.size < sourceTabs.length;
       const nativeActive = await browser.tabs.query({ active: true });
@@ -2483,7 +2625,7 @@ export function startReciprocity(browser, liveState, {
         T.mark('synced: Trees shown', { rows: opened.size });
         if (![...tabs.values()].some(({ pending, demand }) => pending && !demand) && !registration.running) T.end('nothing to load');
       }
-      if (failed) throw new Error("Arbora couldn't open every tab.");
+      if (complete && failed) throw new Error("Arbora couldn't open every tab.");
     } finally {
       restoring = false;
     }
@@ -2496,7 +2638,7 @@ export function startReciprocity(browser, liveState, {
     const commits = watchCommits();
     let creating = Promise.resolve();
     try {
-      await inBatches(nodes, async (node) => {
+      await bindRows(nodes, async (node) => {
         // Session change 2: a web page opens first as a pending tab and is registered later; nothing waits
         // for a page here.
         const url = firstAddress(urlOf(node), node.title);
@@ -2511,7 +2653,8 @@ export function startReciprocity(browser, liveState, {
         const placeholder = url !== urlOf(node);
         if (placeholder) T.placeholderCreated(tab.id);
         T.mark(`tab created (${placeholder ? 'placeholder' : 'loaded'})`, { tab: true, ms: since(started), tabId: tab.id });
-      }, PENDING_BATCH);
+        return tab;
+      }, node => canWaitAsPending(urlOf(node)));
       T.mark('synced: all tabs created', { tabs: opened.size });
     } finally {
       commits.stop();
@@ -2551,8 +2694,122 @@ export function startReciprocity(browser, liveState, {
     return reuse;
   }
 
+  // Restore > Add owns a single pool for the entire device, including all
+  // source windows. Each real tab can satisfy just one occurrence of a URL.
+  async function mergeSynced(items, sourceTabs, nativeWindowId, modelWindowId, targetId) {
+    if (incognito) throw new Error('Private windows cannot restore synced tabs.');
+    const current = snapshot();
+    const destination = current.windows.find(w => w.id === modelWindowId);
+    const parent = targetId && findNode(destination.trees, targetId);
+    const depth = parent ? parent.parents.length + 1 : items[0].kind === 'folder' ? 1 : 0;
+    function validate(nodes, level) {
+      for (const node of nodes) {
+        if (node.kind === 'tab') continue;
+        if (level > MAX_FOLDER_DEPTH) throw new Error(FOLDER_DEPTH_ERROR);
+        validate(node.children, level + 1);
+      }
+    }
+    validate(items, depth);
+
+    const byUrl = new Map();
+    const normalWindows = (await getNativeWindows()).filter(w =>
+      normal(w) && windows.has(w.id) && !closing.has(w.id));
+    if (!normalWindows.some(w => w.id === nativeWindowId)) throw new Error('This window is no longer open.');
+    normalWindows.sort((a,b) => Number(b.id === nativeWindowId) - Number(a.id === nativeWindowId));
+    const address = tab => browserTabUrl({url:tab.pendingUrl || tab.url});
+    for (const owner of normalWindows) {
+      for (const tab of browserTabsInOrder(owner)) {
+        const binding = tabs.get(tab.id);
+        if (!tracksTab(tab) || binding?.windowId !== owner.id || detached.has(tab.id)) continue;
+        const url = address(tab);
+        if (!url) continue;
+        if (!byUrl.has(url)) byUrl.set(url, []);
+        byUrl.get(url).push({id:binding.id, tab});
+      }
+    }
+    const chosen = new Map(), missing = [], opened = new Map();
+    const transfers = [];
+    let failures = 0;
+    restoring = true;
+    try {
+      for (const node of sourceTabs) {
+        const match = byUrl.get(node.url)?.shift();
+        if (!match) {
+          if (syncedTarget(node)) missing.push(node);
+          else failures++;
+          continue;
+        }
+        if (match.tab.windowId !== nativeWindowId) {
+          // Never open a second copy if a native move is refused.
+          try {
+            const live = await browser.tabs.get(match.tab.id);
+            if (!tracksTab(live) || live.windowId !== match.tab.windowId || address(live) !== node.url) {
+              failures++;
+              continue;
+            }
+            const moved = await browser.tabs.move(live.id, {windowId:nativeWindowId, index:-1});
+            if (moved?.id !== live.id || moved.windowId !== nativeWindowId) { failures++; continue; }
+            transfers.push(moved);
+          } catch { failures++; continue; }
+        }
+        chosen.set(node.id, match.id);
+      }
+      // Keep foreground and hibernation state intact. Only missing pages enter
+      // the existing placeholder and resource-aware registration pipeline.
+      if (missing.length) {
+        T.start('synced', {into:'current session', tabs:missing.length});
+        await openRecorded(missing, syncedTarget,
+          (_,url) => browser.tabs.create({windowId:nativeWindowId, url, active:false}), opened);
+      }
+      await change(draft => {
+        const win = draft.windows.find(w => w.id === modelWindowId);
+        const reused = new Map();
+        for (const [sourceId, localId] of chosen) {
+          const match = findInWindows(draft,localId);
+          if (!match) { failures++; continue; }
+          // A local reparent is not a close or deactivation.
+          if (match.window === win) match.siblings.splice(match.index,1);
+          else removeTab(match);
+          reused.set(sourceId,match.node);
+        }
+        function mergeInto(nodes, siblings) {
+          for (const node of nodes) {
+            if (node.kind === 'tab') {
+              const existing = reused.get(node.id);
+              if (existing) siblings.push(existing);
+              else if (opened.has(node.id)) {
+                const native = opened.get(node.id);
+                const copy = {...node, id:crypto.randomUUID(), unread:true};
+                siblings.push(copy);
+                tabs.set(native.id,tabBinding(copy.id,native));
+              }
+              continue;
+            }
+            let branch = siblings.find(child => child.kind === node.kind &&
+              !child.isDefault && child.name === node.name);
+            if (!branch) {
+              branch = {...node,id:crypto.randomUUID(),children:[]};
+              siblings.push(branch);
+            }
+            mergeInto(node.children,branch.children);
+          }
+        }
+        const place = targetId && findNode(win.trees,targetId);
+        mergeInto(items, place ? place.node.children : items[0].kind === 'tree' ? win.trees : win.trees[0].children);
+        for (const tab of transfers) recordTransfer(tab,win);
+      }, {bindings:true, waitForSave:true});
+      if (missing.length && T.active('synced')) {
+        T.mark('synced: Trees shown', { rows: opened.size, reused: chosen.size });
+        if (![...tabs.values()].some(({ pending, demand }) => pending && !demand) && !registration.running) T.end('nothing to load');
+      }
+      if (failures || opened.size < missing.length) throw new Error('Some synced tabs could not be moved or opened.');
+    } finally {
+      restoring = false;
+    }
+  }
+
   // `targetId`: the Tree or folder the user chose for a synced or saved folder (5: a folder asks where).
-  async function openSyncedItems(items, nativeWindowId, targetId) {
+  async function openSyncedItems(items, nativeWindowId, targetId, merge = false) {
     if (!Array.isArray(items) || !items.length || items.some((item) => !['tree', 'folder'].includes(item?.kind))) {
       throw new TypeError('Expected a synced Tree or folder.');
     }
@@ -2562,6 +2819,7 @@ export function startReciprocity(browser, liveState, {
       if (!place || place.node.kind === 'tab' || place.window.id !== modelWindowId) throw new Error('Choose a Tree or folder in this window.');
     }
     const sourceTabs = [...tabsInOrder(items)];
+    if (merge) return mergeSynced(items, sourceTabs, nativeWindowId, modelWindowId, targetId);
     const reuse = looseInDynamic(modelWindowId, sourceTabs);
     const opened = new Map();
     restoring = true;
@@ -2633,9 +2891,9 @@ export function startReciprocity(browser, liveState, {
     const opened = [];
     restoring = true;
     try {
-      for (const source of sourceTabs) {
+      const complete = await openSeries('Opening selected tabs', sourceTabs, async source => {
         const url = syncedTarget(source);
-        if (!url) continue;
+        if (!url) return;
         const foreground = active && !opened.length;
         try {
           const native = await browser.tabs.create({ windowId: nativeWindowId, url, active: foreground,
@@ -2644,8 +2902,9 @@ export function startReciprocity(browser, liveState, {
             title: source.title ?? source.url ?? '', active: foreground });
           tab.customName = source.customName ?? null;
           opened.push({ native, tab });
+          return native;
         } catch { /* Other selected tabs can still open if one URL fails. */ }
-      }
+      });
       if (opened.length) await change((draft) => {
         const window = draft.windows.find(({ id }) => id === modelWindowId);
         if (!window) throw new Error('This window is no longer open.');
@@ -2656,7 +2915,7 @@ export function startReciprocity(browser, liveState, {
         for (const { native, tab } of opened) tabs.set(native.id, tabBinding(tab.id, native));
         if (active) expandAndActivate(window, opened[0].tab.id);
       }, { bindings: true });
-      if (opened.length < sourceTabs.length) throw new Error("Arbora couldn't open every selected tab.");
+      if (complete && opened.length < sourceTabs.length) throw new Error("Arbora couldn't open every selected tab.");
     } finally {
       restoring = false;
     }
@@ -2689,6 +2948,7 @@ export function startReciprocity(browser, liveState, {
     const priorActive = new Map((await browser.tabs.query({ active: true })).map(({ windowId, id }) => [windowId, id]));
     const priorFocus = focused;
     let failed = false;
+    const pace = await pacing('Reopening tabs', count);
     restoring = true;
     try {
       if (targetId) {
@@ -2698,20 +2958,21 @@ export function startReciprocity(browser, liveState, {
         failed = await reopen((draft, opened) => {
           const destination = planClosedDrop(draft, ids, findItem(draft, targetId), position);
           restoreClosedItems(draft, sources.map(({ node }) => node.id), undefined, opened, destination);
-        }, sources.map(({ node }) => node), openWindow(target.window), priorActive, false);
+        }, sources.map(({ node }) => node), openWindow(target.window), priorActive, false, pace);
       } else {
         const keys = closedGroupKeys(current.closed.groups);
         for (const [index, entry] of current.closed.groups.entries()) {
           const selected = sources.filter(({ group }) => group === entry).map(({ node }) => node);
+          if (pace?.stopped) break;
           if (group !== entry && !selected.length) continue;
           if (entry.closedWindow) {
-            if (await reopenWindow(entry, keys[index], active, priorActive)) failed = true;
+            if (await reopenWindow(entry, keys[index], active, priorActive, pace)) failed = true;
           } else {
             const window = current.windows.find(({ id }) => id === entry.windowRef);
             if (await reopen((draft, opened) => {
               const destination = draft.windows.find(({ id }) => id === window.id);
               restoreClosedItems(draft, selected.map(({ id }) => id), destination, opened);
-            }, selected, openWindow(window), priorActive, active)) failed = true;
+            }, selected, openWindow(window), priorActive, active, pace)) failed = true;
           }
         }
       }
@@ -2720,8 +2981,9 @@ export function startReciprocity(browser, liveState, {
         await browser.windows.update(priorFocus, { focused: true }).catch(() => {});
       }
       restoring = false;
+      await pace?.finish();
     }
-    if (failed) throw new Error("Arbora couldn't reopen every tab. Those tabs are still in Closed.");
+    if (failed && !pace?.stopped) throw new Error("Arbora couldn't reopen every tab. Those tabs are still in Closed.");
   }
 
   async function deleteClosed(current, { ids = [], groupKey, confirmedCount }) {
@@ -2740,9 +3002,46 @@ export function startReciprocity(browser, liveState, {
     });
   }
 
+  // Keep resource waits off the live-state queue. Only validation and each
+  // individual browser command need serialization with panel and native events.
+  async function wakeTabs({ids, confirmedCount}) {
+    const plan = await enqueue(async () => {
+      if (waking) throw new Error('A wake operation is already in progress.');
+      const open = snapshot();
+      const discarded = ids.filter(id => (open.tabDisplay[id]?.pending || open.tabDisplay[id]?.discarded) && findInWindows(open, id));
+      const targets = openTabsOf(open, discarded, {onlyTabs:true});
+      if (await needsTabConfirmation('wake-tabs', targets.length, confirmedCount)) {
+        return {confirmTabs:{action:'Wake', count:targets.length}};
+      }
+      waking = true;
+      return {targets, generation:restoreGeneration};
+    }, false);
+    if (plan.confirmTabs) return plan;
+    try {
+      let failed = false;
+      await openSeries('Waking tabs', plan.targets, ({id, nativeId}) => enqueue(async () => {
+        if (plan.generation !== restoreGeneration || tabs.get(nativeId)?.id !== id) return;
+        try {
+          const tab = await browser.tabs.get(nativeId);
+          if (!tab || tab.active) return;
+          const page = readPendingUrl(tab.pendingUrl || tab.url);
+          if (page) await browser.tabs.update(nativeId, {url:page.address});
+          else if (tab.discarded) await browser.tabs.reload(nativeId);
+          else return; // Already woken manually while waiting.
+          return {id:nativeId};
+        } catch {
+          if (tabs.get(nativeId)?.id === id) failed = true;
+        }
+      }, false), () => plan.generation !== restoreGeneration);
+      if (failed) throw new Error("Arbora couldn't wake every requested tab.");
+    } finally {
+      waking = false;
+    }
+  }
+
   async function run({
     type, tabId, parentId, index, url, active, name, ids, confirmedCount, target: targetId, position, groupKey, key, value, trees, synced,
-    items, targetNativeWindowId, placeId, tabs: syncedTabs, receivedAt,probe,
+    items, targetNativeWindowId, placeId, merge, tabs: syncedTabs, receivedAt,probe,
   }) {
     if (incognito && ['set-view-visibility', 'restore-closed', 'delete-closed', 'open-trees-window', 'open-private-window'].includes(type)) {
       throw new Error('This action is unavailable.');
@@ -2761,7 +3060,7 @@ export function startReciprocity(browser, liveState, {
     if (type === 'move-items') return moveItems(current, ids, targetId, position);
     if (type === 'new-window') return browser.windows.create(incognito ? { incognito: true } : {}).then(() => undefined);
     if (type === 'open-trees-window') return openTreesWindow(trees, { synced });
-    if (type === 'open-synced-items') return openSyncedItems(items, targetNativeWindowId, placeId);
+    if (type === 'open-synced-items') return openSyncedItems(items, targetNativeWindowId, placeId, merge);
     if (type === 'open-synced-tabs') return openSyncedTabs(syncedTabs, targetNativeWindowId, active);
     if (type === 'close-folder') {
       const folder = findInWindows(current, ids[0])?.node;
@@ -2790,23 +3089,6 @@ export function startReciprocity(browser, liveState, {
         return { confirmClose: { tabs: natives.length, total: natives.length, ...(keepTitle !== undefined && { keepTitle }) } };
       }
       return natives.length ? browser.tabs.remove(natives) : undefined;
-    }
-    if (type === 'wake-tabs') {
-      // HI3: reload discarded tabs in place. Selecting them would change the active tab and its time.
-      const open = snapshot();
-      const discarded = ids.filter((id) => (open.tabDisplay[id]?.pending || open.tabDisplay[id]?.discarded) && findInWindows(open, id));
-      const targets = openTabsOf(current, discarded, { onlyTabs: true });
-      if (await needsTabConfirmation(type, targets.length, confirmedCount)) {
-        return { confirmTabs: { action: 'Wake', count: targets.length } };
-      }
-      const results = await Promise.allSettled(targets.map(async ({ nativeId }) => {
-          // Session change 2: a pending tab wakes on its saved page, not on the placeholder page.
-          const tab = tabs.get(nativeId)?.pending && await browser.tabs.get(nativeId).catch(() => null);
-          const page = tab && readPendingUrl(tab.url || tab.pendingUrl);
-          return page ? browser.tabs.update(nativeId, { url: page.address }) : browser.tabs.reload(nativeId);
-        }));
-      if (results.some(({ status }) => status === 'rejected')) throw new Error("Arbora couldn't wake every requested tab.");
-      return;
     }
     if (type === 'show-in-tree') {
       if (!findInWindows(snapshot(), tabId)) return;

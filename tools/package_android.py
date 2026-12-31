@@ -7,13 +7,13 @@ import argparse
 from zipfile import ZipFile,ZipInfo,ZIP_DEFLATED
 ROOT=Path(__file__).resolve().parents[1]
 SRC=ROOT/'apps/android'
-REQUIRED=['manifest.json','background.js','dashboard.html','dashboard.css','dashboard.js','release-notices.js','arbora-session-core.global.js','manager-session-model.js','manager-session-runtime.js','manager-session-store.js','manager-session-service.js','manager-background.js','manager-ui.js','manager-tree-ui.js','sync-crypto.js','sync-files.js','tab-favicons.js','sync-document.js','sync-location.js','sync-store.js','sync-engine.js','sync-restore.js','open-parts.js','same-page.js','sync-worker.js','sync-ui.js','debug-log.js','tab-journal.js','arbora-ui.js','popup-size.js','theme.js','access.html','access.js','icons/icon16.png','icons/icon32.png','icons/icon48.png','icons/icon128.png',*[f'icons/trees/{name}.svg' for name in ('bookmark','briefcase','globe','home','star')]]
+REQUIRED=['manifest.json','resources.js','background.js','dashboard.html','dashboard.css','dashboard.js','release-notices.js','arbora-session-core.global.js','manager-session-model.js','manager-session-runtime.js','manager-session-store.js','manager-session-service.js','manager-background.js','manager-ui.js','manager-tree-ui.js','sync-crypto.js','sync-files.js','tab-favicons.js','sync-document.js','sync-location.js','sync-store.js','sync-engine.js','sync-restore.js','open-parts.js','same-page.js','sync-worker.js','sync-ui.js','debug-log.js','tab-journal.js','arbora-ui.js','popup-size.js','theme.js','access.html','access.js','icons/icon16.png','icons/icon32.png','icons/icon48.png','icons/icon128.png',*[f'icons/trees/{name}.svg' for name in ('bookmark','briefcase','globe','home','star')]]
 def build(check=False, out_dir=None):
     for file in REQUIRED:
         assert (SRC/file).is_file(),f'Missing Android source {file}'
     manifest=json.loads((SRC/'manifest.json').read_text(encoding='utf-8'))
-    assert manifest['version']=='0.10.12' and manifest['manifest_version']==3
-    assert set(manifest['permissions'])=={'tabs','tabGroups','storage','favicon','alarms'}
+    assert manifest['version']=='0.11.0' and manifest['manifest_version']==3
+    assert set(manifest['permissions'])=={'system.cpu','system.memory','tabs','tabGroups','storage','favicon','alarms'}
     assert manifest['background']['service_worker']=='background.js'
     # Every worker import and page script must ship, or the packaged extension breaks at load.
     imported=set(re.findall(r"'([\w.-]+\.js)'",' '.join(re.findall(r'importScripts\(([^)]*)\)',(SRC/'background.js').read_text(encoding='utf-8')))))
@@ -35,7 +35,7 @@ def build(check=False, out_dir=None):
             z.writestr(info,file.read_bytes())
     with ZipFile(out) as z:
         assert set(z.namelist())==set(REQUIRED)
-        assert json.loads(z.read('manifest.json'))['version']=='0.10.12'
+        assert json.loads(z.read('manifest.json'))['version']=='0.11.0'
     print(f'Android package: {out} ({out.stat().st_size:,} bytes)')
     return out
 if __name__=='__main__':

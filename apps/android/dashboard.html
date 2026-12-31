@@ -16,6 +16,7 @@
    <label id="managerSearchBar" class="searchbar"><i data-icon="search"></i><input id="managerSearch" type="text" inputmode="search" enterkeyhint="search" placeholder="Search tabs and Trees" spellcheck="false" autocomplete="off" aria-label="Search tabs and Trees"><button id="managerClearSearch" class="icon-button hidden" type="button" aria-label="Clear search"><i data-icon="x"></i></button></label>
    <div id="managerSelectedCount" class="selected-count hidden" role="status" aria-live="polite"></div>
   </div>
+  <div data-resource-progress hidden style="padding:6px 10px"></div>
   <div class="notice" data-release-notice hidden>
    <span role="status"></span>
    <a target="_blank" rel="noopener noreferrer">View release</a>
@@ -184,6 +185,8 @@
  </section>
 
  <section class="hidden" data-settings-section="diagnostics" data-title="Diagnostics">
+  <div data-resources="android" style="padding:12px"></div>
+  <div data-resource-progress hidden style="padding:6px 10px"></div>
   <label class="row switch"><span class="grow">Record diagnostics<small>When off, nothing is recorded. Saved logs are kept.</small></span><input id="diagOn" type="checkbox" role="switch" checked></label>
   <h2>Export</h2>
   <div class="row choice"><span class="grow">Include in export</span><select id="journalHistoryMode"><option value="all" selected>All saved logs</option><option value="latest" data-note="The 10 newest files">Latest logs only</option></select></div>
@@ -269,6 +272,7 @@
 <script src="dashboard.js"></script>
 <script src="arbora-session-core.global.js"></script>
 <script src="manager-session-runtime.js"></script>
+<script src="resources.js"></script>
 <script src="manager-tree-ui.js"></script>
 <script src="manager-ui.js"></script>
 <script src="same-page.js"></script>

@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../shared/icon-picker.css">
     <script type="module" src="settings.js"></script>
   <script src="../shared/release-notices.js" defer></script>
+  <script src="../../resources.js" defer></script>
 </head>
   <body>
     <main>
@@ -188,6 +189,8 @@
           <section id="sessions" role="tabpanel" aria-labelledby="sessions-tab" hidden></section>
           <section id="sync" role="tabpanel" aria-labelledby="sync-tab" hidden></section>
           <section id="debug" role="tabpanel" aria-labelledby="debug-tab" hidden>
+            <div data-resources="windows" style="padding:12px"></div>
+            <div data-resource-progress hidden style="padding:6px 10px"></div>
             <form id="debug-form">
             <label>Fixture label <input id="change4-fixture" maxlength="40" placeholder="181-tabs"></label>
             <label>Browser start <select id="change4-profile"><option>warm</option><option>cold</option></select></label>

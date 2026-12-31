@@ -156,6 +156,7 @@ Arbora works with its default settings. The settings most people look at first:
 
 ## Beta status and known limits
 
+- **Android skips YouTube pages when opening tabs in bulk or restoring a session.** Videos can start playing automatically in the background, increasing memory use enough to crash Vivaldi or the phone. YouTube pages stay saved in your Trees. Tap a tab individually when you’re ready to open it.
 - Installation and automatic updates have been tested on the developer's own devices only. They may behave differently on other Vivaldi versions or devices.
 - Automatic Updates work only with installation of the **crx file**, in both Windows and Android. 
 - Sync works through a sync folder only. Google Drive and OneDrive show as **Coming soon** and aren't available yet.

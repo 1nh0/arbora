@@ -1502,3 +1502,177 @@ test('CR1: closing a folder files it with its subtree in Closed and does not fil
   assert.deepEqual(item.children[1].children[0].path, ['Default', 'Synthetic folder', 'Synthetic nested']);
   await assert.rejects(engine.run({ type: 'close-folder', ids: [window.trees[0].id] }), /Expected an open folder/);
 });
+
+test('#74: startup and session preview ignore an unlisted panel sharing a real tab URL', async () => {
+  const url = 'https://example.org/shared';
+  const initialTabs = new Map([1, 2].map(id =>
+    [id, nativeTab({ id, index: id - 1, windowId: 1, active: id === 2, url })]));
+  const { engine, stored } = await setup({ initialTabs, unlistedTabIds: new Set([1]), startupUrl: url });
+  const snapshot = await engine.snapshot();
+  assert.equal(snapshot.windows[0].trees[0].children.length, 1);
+  assert.deepEqual(stored.reciprocityBindings.tabs.map(([id]) => id), [2]);
+  assert.deepEqual(snapshot.closed.groups, []);
+  const preview = await engine.sessionImport({}, { tabs: [{ url }], workspaces: [] });
+  assert.equal(preview.windows[0].tabs, 1);
+  assert.equal(preview.windows[0].matched, 1);
+});
+
+test('#74: worker wake forgets a previously bound unlisted panel without recording a close', async () => {
+  const initial = await setup();
+  initial.add({ id: 2, windowId: 1, index: 1 });
+  await initial.engine.snapshot();
+  const { engine } = await setup({ state: initial.state, stored: initial.stored,
+    initialTabs: initial.nativeTabs, unlistedTabIds: new Set([2]) });
+  const snapshot = await engine.snapshot();
+  assert.equal(snapshot.windows[0].trees[0].children.length, 1);
+  assert.deepEqual(snapshot.closed.groups, []);
+});
+
+test('a tree click activates a tab before a paused bulk wake resumes, without a second reload', async (t) => {
+  const { engine, browser, add, nativeTabs } = await setup();
+  for (const id of [3, 2]) add({ id, windowId: 1, discarded: true });
+  const [, second, third] = (await engine.snapshot()).windows[0].trees[0].children;
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  const calls = [];
+  browser.runtime.id = 'test';
+  t.mock.method(globalThis.ArboraResources, 'create', async () => ({
+    before: async () => {
+      if (calls.length) { held.resolve(); await release.promise; }
+      return true;
+    },
+    advance() {}, finish() {},
+  }));
+  browser.tabs.reload = async id => { calls.push(['wake',id]); };
+  browser.tabs.update = async (id, args) => {
+    assert.equal(args.active, true);
+    calls.push(['activate',id]);
+    Object.assign(nativeTabs.get(id), {active:true, discarded:false});
+    browser.tabs.onActivated.emit({tabId:id, windowId:1});
+  };
+  browser.windows.update = async () => {};
+  const batch = engine.run({type:'wake-tabs', ids:[second.id,third.id], confirmedCount:2});
+  await Promise.race([held.promise, batch.then(()=>assert.fail('wake did not pause'))]);
+  const click = engine.run({type:'activate',tabId:third.id,confirmedCount:1});
+  try {
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(calls, [['wake',2],['activate',3]]);
+  } finally {
+    release.resolve();
+    await Promise.all([batch,click]);
+  }
+  assert.equal((await engine.snapshot()).windows[0].active, third.id);
+  assert.deepEqual(calls, [['wake',2],['activate',3]]);
+});
+
+test('activating a bound tab during a paused synced selection does not wait for cancellation', async t => {
+  const {engine, browser, add, nativeTabs} = await setup();
+  add({id:2,windowId:1});
+  const second = (await engine.snapshot()).windows[0].trees[0].children[1];
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  const activated = [];
+  browser.runtime.id = 'test';
+  t.mock.method(globalThis.ArboraResources, 'create', async () => ({
+    before: async () => { held.resolve(); await release.promise; return false; },
+    finish() {},
+  }));
+  browser.tabs.update = async id => {
+    activated.push(id);
+    nativeTabs.get(id).active = true;
+    browser.tabs.onActivated.emit({tabId:id,windowId:1});
+  };
+  browser.windows.update = async () => {};
+  const batch = engine.run({type:'open-synced-tabs', targetNativeWindowId:1,
+    tabs:[{url:'https://a.example/'},{url:'https://b.example/'}]});
+  await Promise.race([held.promise, batch.then(()=>assert.fail('selection did not pause'))]);
+  const click = engine.run({type:'activate',tabId:second.id,confirmedCount:1});
+  try {
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(activated,[2]);
+  } finally {
+    release.resolve();
+    await Promise.all([batch,click]);
+  }
+  assert.equal((await engine.snapshot()).windows[0].active,second.id);
+  assert.deepEqual(activated,[2]);
+});
+
+test('Synced Add prefers local matches, moves hibernated tabs once and reuses existing paths on repeat', async () => {
+  const { add, engine, browser, model, nativeWindows, nativeTabs } = await setup();
+  const url = 'data:,same';
+  add({id: 2, windowId: 1, url});
+  nativeWindows.set(2, nativeWindow(2));
+  browser.windows.onCreated.emit(nativeWindows.get(2));
+  add({id: 3, windowId: 2, url, discarded: true});
+  add({id: 4, windowId: 2, active: true});
+  add({id: 5, windowId: 2, url, vivExtData: '{"panelId":"WEBPANEL_test"}'});
+  const [dest, source] = (await engine.snapshot()).windows;
+  const local = dest.trees[0].children.find(n => n.url === url);
+  const remote = source.trees[0].children.find(n => n.url === url);
+  const moves = [], creates = [];
+  browser.tabs.move = async (id, {windowId}) => {
+    moves.push(id);
+    browser.tabs.onDetached.emit(id, {oldWindowId: 2});
+    const tab = {...nativeTabs.get(id), windowId};
+    nativeTabs.set(id, tab);
+    browser.tabs.onAttached.emit(id, {newWindowId: windowId});
+    return tab;
+  };
+  browser.tabs.create = async options => {
+    creates.push(options.url);
+    const tab = nativeTab({id: 100 + creates.length, ...options});
+    nativeTabs.set(tab.id, tab);
+    return tab;
+  };
+  const tree = model.createTree('Projects'), folder = model.createFolder('Work');
+  folder.children.push(...[1,2,3].map(i => model.createTab({url, title: 'Synced ' + i})));
+  tree.children.push(folder);
+  for (let i = 0; i < 2; i++) {
+    await engine.run({type: 'open-synced-items', targetNativeWindowId: 1, merge: true, items: [tree]});
+    const after = await engine.snapshot();
+    assert.deepEqual(moves, [3]);
+    assert.deepEqual(creates, [url]);
+    assert.equal(after.windows.length, 2);
+    const [win, other] = after.windows;
+    assert.equal(win.active, dest.active);
+    assert.equal(win.trees.length, 2);
+    assert.equal(win.trees[1].children.length, 1);
+    const children = win.trees[1].children[0].children;
+    assert.equal(children.length, 3);
+    assert.deepEqual(new Set(children.map(n => n.id).filter(id => [local.id,remote.id].includes(id))), new Set([local.id,remote.id]));
+    assert.equal(nativeTabs.get(3).discarded, true);
+    assert.deepEqual(other.trees[0].children.map(n => n.title), ['Synthetic 4']);
+    assert.deepEqual(after.closed.groups, []);
+  }
+});
+
+test('Synced Add does not duplicate a refused move or file a last-tab transfer in Closed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { add, engine, browser, model, nativeWindows, nativeTabs } = await setup();
+  nativeWindows.set(2, nativeWindow(2));
+  browser.windows.onCreated.emit(nativeWindows.get(2));
+  const url = 'data:,only';
+  add({id: 2, windowId: 2, url, active: true});
+  const tree = model.createTree('Work');
+  tree.children.push(model.createTab({title: 'Only', url}));
+  const command = {type: 'open-synced-items', targetNativeWindowId: 1, merge: true, items: [tree]};
+  let creates = 0;
+  browser.tabs.create = async () => { creates++; };
+  browser.tabs.move = async () => { throw new Error('Refused'); };
+  await assert.rejects(engine.run(command), /could not be moved/);
+  assert.equal(creates, 0);
+  assert.equal((await engine.snapshot()).windows[1].trees[0].children.length, 1);
+  browser.tabs.move = async (id, {windowId}) => {
+    const tab = {...nativeTabs.get(id), windowId, active: false};
+    nativeTabs.set(id, tab);
+    nativeWindows.delete(2);
+    browser.windows.onRemoved.emit(2);
+    return tab;
+  };
+  await engine.run(command);
+  await engine.snapshot();
+  t.mock.timers.tick(250);
+  const after = await engine.snapshot();
+  assert.equal(after.windows.length, 1);
+  assert.equal(after.windows[0].trees[1].children[0].url, url);
+  assert.deepEqual(after.closed.groups, []);
+});

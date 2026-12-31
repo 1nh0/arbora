@@ -9,6 +9,7 @@ icons/trees/globe.svg
 icons/trees/home.svg
 icons/trees/star.svg
 manifest.json
+resources.js
 src/background/browser-trees.js
 src/background/closed-sessions.js
 src/background/experiment-timing.js

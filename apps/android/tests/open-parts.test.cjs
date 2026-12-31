@@ -67,14 +67,40 @@ test('a Tree is created with its folders, order, icon, colour and font; only its
   assert.equal((await env.svc.state()).session.activeTabs.length, 4, 'no duplicates');
 });
 
-test('a page in one of the user\'s own Trees stays there and a second copy opens', async () => {
-  const env = browser(['a']);
-  const {session} = await env.svc.state();
-  const {result: {folderId}} = await env.svc.command({type: 'CREATE_FOLDER', name: 'Mine', parentId: null});
-  await env.svc.command({type: 'MOVE_TABS', tabIds: [session.activeTabs[0].id], folderId});
+test('synced Add moves live tabs out of other Trees and nested folders, preserving unrelated tabs', async () => {
+  const env = browser(['x', 'a', 'b']);
+  await saved(env);
+  const before = env.session();
   const result = await open(env, {nodeId: 'trip'});
-  assert.deepEqual(outline(env.session(), named(env.session(), 'Mine')), ['a']);
-  assert.deepEqual([result.moved, result.open.length], [0, 3]);
+  const s = env.session();
+  assert.deepEqual(outline(s, named(s, 'Work')), [{Sub: []}]);
+  assert.deepEqual(outline(s, inbox(s)), ['x']);
+  assert.deepEqual(outline(s, named(s, 'Trip')), ['a', {Hotels: ['b', {Later: []}]}, 'c']);
+  assert.deepEqual([result.moved, result.already, result.open.length], [2, 2, 1]);
+  assert.ok(before.activeTabs.every(t => s.activeTabs.some(row => row.id === t.id)));
+  await env.svc.command({type: 'OPEN_NEXT_NOT_OPEN', confirmed: true, tabIds: result.open});
+  assert.deepEqual(env.created.map(c => c.url), [url('c')]);
+  const again = await open(env, {nodeId: 'trip'});
+  assert.deepEqual([again.created, again.open, again.moved, again.already], [[], [], 0, 3]);
+  assert.deepEqual(env.session().folders, s.folders);
+  assert.deepEqual(outline(env.session(), named(s, 'Trip')), outline(s, named(s, 'Trip')));
+  assert.deepEqual(env.removed, []);
+});
+
+test('one match per URL occurrence across synced windows, including repeated paths', async () => {
+  const env = browser(['a', 'b', 'c', 'd']);
+  await env.svc.state();
+  const source = device();
+  source.windows.push({id: 'second', order: 1, trees: [
+    {kind: 'tree', id: 'other', name: 'Trip', children: [
+      {kind: 'folder', id: 'nested', name: 'Hotels', children: [{...tab('a'), id: 'second-a'}]}]}]});
+  const result = await open(env, {device: source});
+  assert.deepEqual([result.already, result.open.length], [4, 1]);
+  assert.deepEqual(outline(env.session(), named(env.session(), 'Trip')), ['a', {Hotels: ['b', {Later: []}, 'a']}, 'c']);
+  const again = await open(env, {device: source});
+  assert.deepEqual(again.open, result.open);
+  assert.deepEqual(again.created, []);
+  assert.equal(env.session().activeTabs.length, 5);
 });
 
 test('a folder goes where the user chose, with its subfolders, and is refused without a place', async () => {
@@ -180,4 +206,59 @@ test('Restore is refused when the open tabs changed after the question', async (
   env.tabs = env.tabs.filter(t => t.id !== 3);
   await assert.rejects(env.svc.sessionFiles({type: 'RESTORE', id, token, confirmed: true}));
   assert.deepEqual(env.removed, []);
+});
+
+const video = 'https://www.youtube.com/watch?v=test';
+test('YouTube detection uses the hostname, including short and privacy-enhanced URLs', () => {
+  for (const host of ['youtube.com', 'M.YouTube.com', 'music.youtube.com.', 'youtu.be', 'www.youtube-nocookie.com']) {
+    assert.ok(Runtime.isYouTubePage('https://' + host + '/test'));
+  }
+  for (const url of [null, 'https://notyoutube.com/', 'https://youtube.com.example.org/', 'https://example.org/?next=youtu.be']) {
+    assert.equal(Runtime.isYouTubePage(url), false);
+  }
+});
+
+test('a synced Tree saves YouTube without queuing it, but a direct tap can open it', async () => {
+  const env = browser(['x']), source = device();
+  await env.svc.state();
+  source.windows[0].trees[1].children[0].url = video;
+  const group = await open(env, {device:source, nodeId:'trip'});
+  const id = env.session().activeTabs.find(t => t.url === video).id;
+  assert.equal(group.open.length, 2);
+  assert.ok(!group.open.includes(id));
+  assert.equal(group.manual, 0);
+  const single = await open(env, {device:source, nodeId:'tab-a'});
+  assert.equal(single.open.length, 1);
+  assert.equal(env.session().activeTabs.find(t => t.id === single.open[0]).url, video);
+});
+
+test('local restore skips an active YouTube tab and batch commands never start playback', async () => {
+  const env = browser(['a', 'b']);
+  env.tabs[0].url = video;
+  await env.svc.state();
+  await env.svc.sessionFiles({type:'SAVE', name:'YouTube'});
+  const id = (await env.svc.sessionFiles({type:'LIST'})).entries[0].id;
+  const {token} = await env.svc.sessionFiles({type:'PREVIEW_RESTORE', id});
+  await env.svc.sessionFiles({type:'RESTORE', id, token, confirmed:true});
+  assert.deepEqual(env.created.map(t => t.url), [url('b')]);
+  const tabId = env.session().activeTabs.find(t => t.url === video).id;
+  for (const op of [{type:'OPEN_ALL_NOT_OPEN'}, {type:'OPEN_NEXT_NOT_OPEN'}, {type:'OPEN_NEXT_NOT_OPEN', treeOrder:true, tabIds:[tabId]}]) {
+    const {result} = await env.svc.command({...op, confirmed:true});
+    assert.ok(!result.opened);
+    assert.equal(result.remaining, 0);
+  }
+  await env.svc.command({type:'OPEN_IN_BROWSER', tabId, confirmed:true});
+  assert.deepEqual(env.created.map(t => t.url), [url('b'),video]);
+});
+
+test('synced restore chooses a non-video tab even if YouTube was active', async () => {
+  const env = browser(['x']), source = device();
+  await env.svc.state();
+  source.windows[0].trees[0].children[0].url = video;
+  source.windows[0].active = 'tab-d';
+  const op = {mode:'add', device:source};
+  const {token} = await env.svc.syncRestore({...op, type:'preview'});
+  await env.svc.syncRestore({...op, type:'apply', token});
+  assert.ok(env.session().activeTabs.some(t => t.url === video));
+  assert.deepEqual(env.created.map(t => t.url), [url('a')]);
 });
