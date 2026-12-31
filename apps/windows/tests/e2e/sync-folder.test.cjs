@@ -1487,7 +1487,7 @@ async function verifySyncedOpenSave(t, { a, b, browser, panel, read, write, read
           // An unpacked copy at a different path gives Chromium a different extension ID.
           const copy = path.join(profile, 'arbora-extension');
           await fs.mkdir(copy);
-          for (const entry of ['manifest.json', 'src', 'icons']) {
+          for (const entry of ['manifest.json', 'src', 'icons', 'resources.js']) {
             await fs.cp(path.join(extension, entry), path.join(copy, entry), { recursive: true });
           }
           return copy;

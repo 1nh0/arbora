@@ -111,8 +111,8 @@ browserTest('Settings applies preferences and changes to the live model in Chrom
     // Only the disposable copy has a worker entry point for loading synthetic model fixtures.
     const copy = path.join(profile, 'extension');
     await fs.mkdir(copy);
-    for (const directory of ['src', 'icons']) {
-      await fs.cp(path.join(extension, directory), path.join(copy, directory), { recursive: true });
+    for (const entry of ['src', 'icons', 'resources.js']) {
+      await fs.cp(path.join(extension, entry), path.join(copy, entry), { recursive: true });
     }
     await fs.copyFile(path.join(__dirname, 'settings-worker-fixture.js'), path.join(copy, fixtureWorkerPath));
     const fixtureManifest = { ...manifest, background: { ...manifest.background, service_worker: fixtureWorkerPath } };

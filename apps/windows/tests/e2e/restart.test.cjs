@@ -14,8 +14,8 @@ const standard = (name) => Array.from({ length: 11 }, (_, index) => synthetic(na
 async function fixtureExtension(profile) {
   const copy = path.join(profile, 'extension');
   await fs.mkdir(copy);
-  for (const directory of ['src', 'icons']) {
-    await fs.cp(path.join(extension, directory), path.join(copy, directory), { recursive: true });
+  for (const entry of ['src', 'icons', 'resources.js']) {
+    await fs.cp(path.join(extension, entry), path.join(copy, entry), { recursive: true });
   }
   await fs.copyFile(path.join(extension, 'manifest.json'), path.join(copy, 'manifest.json'));
   await fs.appendFile(path.join(copy, 'src', 'background', 'service-worker.js'), `
