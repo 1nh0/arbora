@@ -41,7 +41,7 @@ class WindowsReleaseTests(unittest.TestCase):
                 serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
             key.write_bytes(key_bytes)
             source_manifest = (source/'manifest.json').read_bytes()
-            args = argparse.Namespace(key=key, out=root/'release', tag='v0.10.12', source_tag=None,
+            args = argparse.Namespace(key=key, out=root/'release', tag='v0.11.0', source_tag=None,
                                       source_repo='1nh0/arbora', release_repo='example/releases')
             output = io.StringIO()
             with patch.object(package_windows, 'SRC', source), contextlib.redirect_stdout(output):
@@ -69,7 +69,7 @@ class WindowsReleaseTests(unittest.TestCase):
             self.assertEqual(meta['source_tag'], args.tag)
             self.assertEqual(meta['platform'], 'windows')
             self.assertEqual(meta, json.loads((args.out/'release-info.json').read_text(encoding='utf-8')))
-            self.assertIn('/v0.10.12/arbora-windows-0.10.12.crx', (args.out/'windows-updates.xml').read_text(encoding='utf-8'))
+            self.assertIn('/v0.11.0/arbora-windows-0.11.0.crx', (args.out/'windows-updates.xml').read_text(encoding='utf-8'))
             for path in args.out.iterdir():
                 self.assertNotIn(key_bytes, path.read_bytes())
                 self.assertNotIn(b'-----BEGIN PRIVATE KEY-----', path.read_bytes())
@@ -90,7 +90,7 @@ class WindowsReleaseTests(unittest.TestCase):
                 resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
                 with self.subTest(file=name, reference=target):
                     self.assertIn(resolved, listed)
-        tracked = subprocess.run(['git', 'ls-files', '-z', '--', 'manifest.json', 'src', 'icons'],
+        tracked = subprocess.run(['git', 'ls-files', '-z', '--', 'manifest.json', 'resources.js', 'src', 'icons'],
                                  cwd=package_windows.SRC, capture_output=True, check=True).stdout
         runtime = {path for path in tracked.decode('utf-8').split('\0')
                    if path and not path.endswith('.gitkeep')}
